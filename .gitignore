@@ -34,5 +34,6 @@ tools/e2e/.tmp/
 .idea/
 .vscode/
 .workbuddy/
+AGENTS.md
 .DS_Store
 Thumbs.db
