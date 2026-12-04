@@ -1,0 +1,38 @@
+# ---------- Java / Maven ----------
+target/
+**/target/
+*.class
+*.jar
+!tools/e2e/package-lock.json
+
+# ---------- Node / Vite ----------
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+*.tsbuildinfo
+
+# ---------- Runtime ----------
+logs/
+uploads/
+.tmp/
+*.log
+*.pid
+
+# ---------- Local tools (Maven/Redis/Playwright installers) ----------
+tools/*
+!tools/e2e/
+!tools/e2e/**
+tools/e2e/node_modules/
+tools/e2e/.tmp/
+
+# ---------- Secrets & editor ----------
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.workbuddy/
+.DS_Store
+Thumbs.db
