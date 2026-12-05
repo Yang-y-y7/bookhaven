@@ -2,10 +2,10 @@
   <el-container class="admin-shell">
     <el-aside :width="collapsed ? '72px' : '232px'" class="admin-aside">
       <div class="brand" :class="{ collapsed }">
-        <div class="brand-mark">RV</div>
+        <div class="brand-mark">BH</div>
         <div v-if="!collapsed" class="brand-text">
-          <strong>ReadVerse</strong>
-          <span>阅界管理后台</span>
+          <strong>BookHaven</strong>
+          <span>书港管理后台</span>
         </div>
       </div>
       <el-scrollbar class="menu-scroll">
@@ -53,7 +53,7 @@
             <el-icon :size="18"><Fold v-if="!collapsed" /><Expand v-else /></el-icon>
           </el-button>
           <el-breadcrumb separator="/">
-            <el-breadcrumb-item>ReadVerse</el-breadcrumb-item>
+            <el-breadcrumb-item>BookHaven</el-breadcrumb-item>
             <el-breadcrumb-item>{{ route.meta.title || '管理后台' }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>

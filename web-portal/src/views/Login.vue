@@ -1,7 +1,7 @@
 <template>
   <div class="portal-login">
     <div class="panel-card">
-      <h1>{{ mode === 'login' ? '欢迎回来' : '加入阅界' }}</h1>
+      <h1>{{ mode === 'login' ? '欢迎回来' : '加入书港' }}</h1>
       <p class="sub">{{ mode === 'login' ? '登录后同步书架、阅读进度与积分' : '注册一个读者账号，开始收藏与签到' }}</p>
 
       <el-form :model="form" label-position="top" @submit.prevent="submit">

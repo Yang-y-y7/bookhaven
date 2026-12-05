@@ -1,4 +1,4 @@
--- ReadVerse schema (MySQL 8, utf8mb4)
+-- BookHaven schema (MySQL 8, utf8mb4)
 -- Idempotent: safe to run on every start.
 
 CREATE TABLE IF NOT EXISTS sys_user (

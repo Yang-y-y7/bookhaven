@@ -2,9 +2,9 @@
   <div>
     <section class="hero">
       <div>
-        <div class="eyebrow">READVERSE · 阅界阅读社区</div>
+        <div class="eyebrow">BOOKHAVEN · 书港阅读社区</div>
         <h1>在字里行间，<br />遇见<em>另一个世界</em></h1>
-        <p>从一个章节开始，收藏一本书，留下一条评分。ReadVerse 用缓存、异步消息与数据管道，让阅读体验更轻、更快。</p>
+        <p>从一个章节开始，收藏一本书，留下一条评分。BookHaven 用缓存、异步消息与数据管道，让阅读体验更轻、更快。</p>
         <div class="hero-actions">
           <el-button type="primary" size="large" round @click="$router.push('/books')">开始阅读</el-button>
           <el-button size="large" round plain @click="$router.push('/rankings')">看看榜单</el-button>

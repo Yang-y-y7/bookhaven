@@ -16,7 +16,7 @@
     <version>1.0.0</version>
     <packaging>pom</packaging>
     <name>readverse</name>
-    <description>ReadVerse - reading community</description>
+    <description>BookHaven - reading community</description>
 
     <modules>
         <module>rv-common</module>

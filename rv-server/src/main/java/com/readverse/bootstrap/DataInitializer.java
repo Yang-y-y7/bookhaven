@@ -106,7 +106,7 @@ public class DataInitializer implements ApplicationRunner {
             log.info("Demo data already present, skip seeding");
             return;
         }
-        log.info("Seeding ReadVerse demo data...");
+        log.info("Seeding BookHaven demo data...");
         Map<String, Long> roles = seedRoles();
         Map<String, Long> permissions = seedPermissions();
         assignPermissions(roles, permissions);
@@ -305,8 +305,8 @@ public class DataInitializer implements ApplicationRunner {
 
     private Map<String, Long> seedUsers(Map<String, Long> roles) {
         Map<String, Long> users = new HashMap<>();
-        users.put("admin", createUser("admin", "Admin@123", "阅界管理员", roles.get("ADMIN")));
-        users.put("operator", createUser("operator", "Operator@123", "阅界运营", roles.get("OPERATOR")));
+        users.put("admin", createUser("admin", "Admin@123", "书港管理员", roles.get("ADMIN")));
+        users.put("operator", createUser("operator", "Operator@123", "书港运营", roles.get("OPERATOR")));
         users.put("reader", createUser("reader", "Reader@123", "书友小阅", roles.get("READER")));
         return users;
     }
@@ -362,7 +362,7 @@ public class DataInitializer implements ApplicationRunner {
         for (String name : AUTHORS) {
             ContentAuthor author = new ContentAuthor();
             author.setName(name);
-            author.setIntro("ReadVerse 签约示例作者，" + name + " 的作品以细腻的叙事见长。");
+            author.setIntro("BookHaven 签约示例作者，" + name + " 的作品以细腻的叙事见长。");
             author.setStatus(AuthorStatus.APPROVED);
             author.setBookCount(0);
             author.setDeleted(0);
@@ -379,7 +379,7 @@ public class DataInitializer implements ApplicationRunner {
             book.setAuthorId(authorIds.get(i % authorIds.size()));
             book.setCategoryId(categories.get(categoryCodes.get(i % categoryCodes.size())));
             book.setCoverUrl("/api/portal/books/0/cover");
-            book.setIntro("《" + BOOK_TITLES[i] + "》是 ReadVerse 内置示例书籍，用于展示首页、搜索、阅读器、书架、评分与排行榜。");
+            book.setIntro("《" + BOOK_TITLES[i] + "》是 BookHaven 内置示例书籍，用于展示首页、搜索、阅读器、书架、评分与排行榜。");
             book.setStatus(BookStatus.ON_SHELF);
             book.setScore(BigDecimal.valueOf(4.0 + (i % 10) / 10.0));
             book.setRatingCount(8 + i * 2);
@@ -506,7 +506,7 @@ public class DataInitializer implements ApplicationRunner {
                 他想起很多年前的一个下午，阳光落在书页上，像一条安静的金色河流。
                 那时他还不知道，所有远行都会有回声，所有告别都会在某个章节里重逢。
 
-                本作品为 ReadVerse 内置示例文本，不代表真实出版物或外部站点内容。
+                本作品为 BookHaven 内置示例文本，不代表真实出版物或外部站点内容。
                 """.formatted(title, no);
     }
 

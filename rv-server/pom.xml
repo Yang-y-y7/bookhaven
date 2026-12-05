@@ -67,7 +67,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>com.readverse.ReadVerseApplication</mainClass>
+                    <mainClass>com.readverse.BookHavenApplication</mainClass>
                 </configuration>
             </plugin>
         </plugins>

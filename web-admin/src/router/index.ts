@@ -58,7 +58,7 @@ router.beforeEach(async (to) => {
 })
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title || 'ReadVerse'} · ReadVerse 管理后台`
+  document.title = `${to.meta.title || 'BookHaven'} · BookHaven 管理后台`
 })
 
 export default router

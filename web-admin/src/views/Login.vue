@@ -1,7 +1,7 @@
 <template>
   <div class="login-page">
     <div class="login-visual">
-      <div class="brand">ReadVerse <span>阅界</span></div>
+      <div class="brand">BookHaven <span>书港</span></div>
       <h1>让每一本书<br />都有它的回声</h1>
       <p>阅读社区 · 内容运营 · 数据采集 · 积分体系</p>
       <div class="visual-orbit">
@@ -31,7 +31,7 @@
           <button @click="fill('reader', 'Reader@123')">读者</button>
         </div>
       </div>
-      <div class="login-foot">ReadVerse · 原创阅读社区项目</div>
+      <div class="login-foot">BookHaven · 原创阅读社区项目</div>
     </div>
   </div>
 </template>

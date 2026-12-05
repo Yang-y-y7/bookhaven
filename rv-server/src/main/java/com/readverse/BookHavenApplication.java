@@ -10,9 +10,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @MapperScan("com.readverse.**.mapper")
 @EnableScheduling
 @EnableAsync
-public class ReadVerseApplication {
+public class BookHavenApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(ReadVerseApplication.class, args);
+        SpringApplication.run(BookHavenApplication.class, args);
     }
 }

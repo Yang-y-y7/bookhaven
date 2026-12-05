@@ -38,7 +38,7 @@ router.beforeEach(async (to) => {
 })
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title || '阅读'} · ReadVerse 阅界`
+  document.title = `${to.meta.title || '阅读'} · BookHaven 书港`
 })
 
 export default router

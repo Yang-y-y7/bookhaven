@@ -59,7 +59,7 @@ public class MockSourceAdapter {
                     他想起很多年前的一个下午，阳光落在书页上，像一条安静的金色河流。
                     那时他还不知道，所有远行都会有回声，所有告别都会在某个章节里重逢。
 
-                    本作品为 ReadVerse 内置示例文本，不代表真实出版物或外部站点内容。
+                    本作品为 BookHaven 内置示例文本，不代表真实出版物或外部站点内容。
                     """.formatted(title, i, title);
             chapters.add(new MockChapter(i, "第" + i + "章 " + chapterTitle(i), content));
         }

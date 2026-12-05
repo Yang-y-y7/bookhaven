@@ -1,4 +1,4 @@
--- ReadVerse local development bootstrap.
+-- BookHaven local development bootstrap.
 -- The application itself creates tables and demo data on first start.
 CREATE DATABASE IF NOT EXISTS readverse
     DEFAULT CHARACTER SET utf8mb4

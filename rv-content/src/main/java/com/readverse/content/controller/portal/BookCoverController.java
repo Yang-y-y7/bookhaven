@@ -46,7 +46,7 @@ public class BookCoverController {
             return ResponseEntity.notFound().build();
         }
         ContentAuthor author = authorMapper.selectById(book.getAuthorId());
-        String svg = svg(book, author == null ? "ReadVerse" : author.getName());
+        String svg = svg(book, author == null ? "BookHaven" : author.getName());
         return ResponseEntity.ok()
                 .contentType(new MediaType("image", "svg+xml", StandardCharsets.UTF_8))
                 // 7 天强缓存：封面内容不变（确定性生成），CDN/浏览器可放心缓存
@@ -75,12 +75,12 @@ public class BookCoverController {
                   <circle cx="252" cy="58" r="86" fill="#ffffff" opacity="0.07"/>
                   <circle cx="34" cy="382" r="120" fill="#000000" opacity="0.12"/>
                   <rect x="20" y="20" width="260" height="380" fill="none" stroke="#ffffff" stroke-opacity="0.26"/>
-                  <text x="30" y="62" fill="%s" opacity="0.72" font-size="11" letter-spacing="4" font-family="Inter, sans-serif">READVERSE</text>
+                  <text x="30" y="62" fill="%s" opacity="0.72" font-size="11" letter-spacing="4" font-family="Inter, sans-serif">BOOKHAVEN</text>
                   <line x1="30" y1="78" x2="88" y2="78" stroke="%s" stroke-opacity="0.7" stroke-width="2"/>
                   <text x="30" y="150" fill="%s" font-size="29" font-family="Songti SC, SimSun, serif">%s</text>
                   <text x="30" y="190" fill="%s" font-size="29" font-family="Songti SC, SimSun, serif">%s</text>
                   <text x="30" y="300" fill="%s" opacity="0.82" font-size="13" font-family="Songti SC, SimSun, serif">%s 著</text>
-                  <text x="30" y="360" fill="%s" opacity="0.6" font-size="10" letter-spacing="2" font-family="Inter, sans-serif">READVERSE · 阅界</text>
+                  <text x="30" y="360" fill="%s" opacity="0.6" font-size="10" letter-spacing="2" font-family="Inter, sans-serif">BOOKHAVEN · 书港</text>
                 </svg>
                 """.formatted(palette[0], palette[1], palette[2], palette[2], palette[2], line1,
                 palette[2], line2, palette[2], authorText, palette[2]);

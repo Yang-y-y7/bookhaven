@@ -3,8 +3,8 @@
     <header class="portal-header">
       <div class="header-inner">
         <router-link to="/" class="portal-brand">
-          <span class="mark">RV</span>
-          <span class="name">ReadVerse <em>阅界</em></span>
+          <span class="mark">BH</span>
+          <span class="name">BookHaven <em>书港</em></span>
         </router-link>
         <nav class="portal-nav">
           <router-link to="/" :class="{ active: route.path === '/' }">首页</router-link>
@@ -68,7 +68,7 @@
     <footer class="portal-footer">
       <div class="footer-inner">
         <div>
-          <strong>ReadVerse · 阅界</strong>
+          <strong>BookHaven · 书港</strong>
           <p>一个用于演示缓存、消息、调度与积分一致性的原创阅读社区项目。</p>
         </div>
         <div class="footer-links">
