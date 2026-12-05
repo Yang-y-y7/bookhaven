@@ -42,6 +42,21 @@ class ChapterReviewGuardTest extends ApiTestBase {
         assertStatus(chapterId, "PUBLISHED");
     }
 
+    /**
+     * 被驳回（DRAFT）的章节修改后仍是草稿：上线必须走 publish 端点。
+     * update 只要求 content:chapter:edit，publish 才要求 content:chapter:publish——
+     * 编辑自动发布等于让编辑权覆盖发布权。
+     */
+    @Test
+    void editingRejectedChapterStaysDraft() throws Exception {
+        Long bookId = insertBook();
+        Long chapterId = insertChapter(bookId, "DRAFT", "被驳回的旧正文");
+
+        editChapter(chapterId, bookId, "修改后的正文");
+
+        assertStatus(chapterId, "DRAFT");
+    }
+
     /** 待复核章节再命中敏感词，仍留在待复核，不重复产生发布态。 */
     @Test
     void editingPendingReviewChapterWithSensitiveContentStaysPending() throws Exception {

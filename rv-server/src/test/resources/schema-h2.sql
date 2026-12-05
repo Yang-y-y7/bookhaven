@@ -78,11 +78,12 @@ CREATE TABLE IF NOT EXISTS book_comment (
 CREATE TABLE IF NOT EXISTS content_audit_log (
     id BIGINT NOT NULL AUTO_INCREMENT,
     biz_type VARCHAR(20) NOT NULL,
-    biz_id BIGINT NOT NULL DEFAULT 0,
+    biz_id BIGINT NOT NULL,
     action VARCHAR(30) NOT NULL,
-    operator_id BIGINT NOT NULL DEFAULT 0,
-    from_status VARCHAR(30) DEFAULT NULL,
-    to_status VARCHAR(30) DEFAULT NULL,
+    operator_id BIGINT NOT NULL,
+    -- 与生产 schema.sql 严格一致：NOT NULL + VARCHAR(20)，避免测试在 NULL 上通过而生产拒绝
+    from_status VARCHAR(20) NOT NULL,
+    to_status VARCHAR(20) NOT NULL,
     remark VARCHAR(500) DEFAULT NULL,
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
@@ -94,5 +95,7 @@ CREATE TABLE IF NOT EXISTS content_sensitive_word (
     enabled INT NOT NULL DEFAULT 1,
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (id)
+    PRIMARY KEY (id),
+    -- 生产有 uk_word 唯一键：测试库缺失会让"重复导入"类缺陷漏网
+    CONSTRAINT uk_word UNIQUE (word)
 );

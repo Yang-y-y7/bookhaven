@@ -9,6 +9,7 @@ import java.util.Set;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -39,7 +40,9 @@ class CommentAuditTrailTest extends ApiTestBase {
                         .content("{\"bookId\":%d,\"content\":\"这里有测试敏感词\"}".formatted(bookId))
                         .with(asUser(readerId, Set.of("READER"), Set.of())))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(60006));
+                .andExpect(jsonPath("$.code").value(60006))
+                // 文案通用化：不回显命中词，防逐词试撞库（命中词只进审核历史 remark）
+                .andExpect(jsonPath("$.message", not(containsString("测试敏感词"))));
 
         mockMvc.perform(get("/api/admin/audit-logs")
                         .param("bizType", "COMMENT")

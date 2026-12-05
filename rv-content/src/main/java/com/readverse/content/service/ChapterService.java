@@ -243,12 +243,14 @@ public class ChapterService {
         String fromStatus = chapter.getStatus();
         apply(chapter, request);
         List<String> hits = sensitiveWordService.scan(request.content());
-        // 状态守卫：编辑不是复核动作。待复核章节即使改干净也保持待复核——
-        // 放行只认复核端点；其余状态沿用「编辑即发布」的既有语义（未命中 PUBLISHED、命中转待复核）。
-        if (ChapterStatus.PENDING_REVIEW.equals(fromStatus) || !hits.isEmpty()) {
+        // 状态守卫：编辑不是发布动作。只有本来就在架且新内容干净的章节保持发布；
+        // 待复核保持待复核、已驳回保持草稿——上线必须走 publish 端点（它才要求 content:chapter:publish）。
+        if (!hits.isEmpty()) {
             chapter.setStatus(ChapterStatus.PENDING_REVIEW);
-        } else {
+        } else if (ChapterStatus.PUBLISHED.equals(fromStatus)) {
             chapter.setStatus(ChapterStatus.PUBLISHED);
+        } else {
+            chapter.setStatus(fromStatus);
         }
         chapterMapper.updateById(chapter);
         bloom.add(chapter.getId());

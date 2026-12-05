@@ -5,7 +5,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 管理端按钮权限目录：全量种子与老库幂等补丁的唯一事实源。
+ * 管理端按钮权限目录：全量种子（{@code DataInitializer.seedPermissions}）的唯一事实源。
+ *
+ * <p>老库升级补丁 {@code ensureAuditPermissions} 不消费本目录：它是针对历史版本的一次性冻结迁移，
+ * 刻意只覆盖 content 域的那几个码。若把它泛化成遍历本目录，会把 system:* 权限一并绑给 OPERATOR，
+ * 构成越权——因此补丁与目录各自维护，本目录只保证「全新库种子不缺权限」。
  *
  * <p>为什么单独抽出来：{@code @PreAuthorize} 里写的权限码如果没登记进种子，
  * 接口在库里永远授不出这个权限——表现为"管理员点按钮 403"，且只有全新库首启才暴露。
