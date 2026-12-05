@@ -1,7 +1,7 @@
 # BookHaven · 全栈阅读社区
 
 > 从 0 到 1 构建的全栈阅读社区：**Spring Boot 3 + Vue 3 + MySQL + Redis**。
-> 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性、书源同步状态机、DFA 内容机审」这些后端高频面试题，落成真实可运行的业务代码。
+> 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性与幂等、权益付费墙、书源同步状态机、DFA 内容机审」这些后端高频面试题，落成真实可运行的业务代码。
 
 ![管理后台](docs/screenshots/admin-dashboard.png)
 
@@ -19,13 +19,14 @@
 |---|---|---|---|
 | 1 | **两级缓存** | Caffeine L1 + Redis L2，Cache-Aside | 章节详情 L1 60s / L2 30min±随机抖动；更新后删 L2 再删 L1，延迟双删；含空值缓存 |
 | 2 | **布隆过滤器防穿透** | Redis Bitmap 自实现（MD5 四路哈希） | 启动预热 + 每日重建 + 失效 fail-open 兜底，Redis 清空时不误杀请求 |
-| 3 | **注解式限流** | `@RateLimit` + Redis Lua 令牌桶 | 支持 IP / USER / GLOBAL 三维度；书详情 200 req/s、章节 120 req/s；实测 400 并发：144 个 200 + 256 个 429 |
+| 3 | **注解式限流** | `@RateLimit` + Redis Lua 令牌桶 | 支持 IP / USER / GLOBAL 三维度；书详情 200 req/s、章节 120 req/s，签到 3 次/分、兑换 5 次/分（USER）；实测 400 并发：144 个 200 + 256 个 429 |
 | 4 | **JWT 双 Token + RBAC** | JJWT 0.12，Access 30min / Refresh 7d | Token 白名单存 Redis，登出即失效；`@PreAuthorize` 按钮级鉴权 + 后端动态菜单 |
-| 5 | **积分一致性** | 流水为事实源 + 乐观锁 + 幂等键 | 条件更新 + version 重试；签到唯一键防重；兑换原子扣库存、支持 `Idempotency-Key`；对账接口差异为 0 |
+| 5 | **积分一致性** | 流水为事实源 + SQL 原子扣减 + 幂等键 | 单条 `balance = balance + delta`（扣减带 `balance >= \|delta\|`）在行锁上排队，**不做 CAS 重试**；兑换 `idempotencyKey` 必填，`uk_order_idem` 仲裁 + 同键死锁整事务重试；权益同目标复购转续期叠加；对账一条聚合 SQL，差异可一键修正 |
 | 6 | **书源同步状态机** | 幂等 upsert + 失败重试/重放 | `PENDING → RUNNING → SUCCESS/FAILED`；唯一键防重，全量同步重复 3 次不产生脏数据 |
 | 7 | **事件总线自动降级** | 统一 `DomainEvent` + 单一 `FallbackEventPublisher` | RabbitMQ 主通道，`AmqpException` 时自动降级进程内事件（30s 冷却后探测恢复），业务代码零感知；消费端 `eventId` 唯一键幂等 |
 | 8 | **分布式锁** | Redisson | 评分聚合、榜单更新等并发敏感写操作串行化 |
 | 9 | **内容安全流水线** | DFA 敏感词（最长匹配 + 归一化 + 干扰符跳过） | 章节命中转待复核、评论命中直接拒绝（文案不回显命中词）、采集整书前置扫描；词库热更新；审核历史只记异常与人工动作 |
+| 10 | **付费墙不被缓存旁路** | 缓存命中后仍做权益鉴权 | `canReadVip(bookId, chapterId)` 让 L1/L2 命中与 DB 回源共用同一谓词；无权益抛 `60001`，阅读页就地弹解锁面板（单章 / 整书），解锁后原地重载正文 |
 
 ---
 
@@ -77,7 +78,7 @@ bookhaven/
 ├── rv-common        # R<T> / PageResult / ErrorCode / BizException
 ├── rv-framework     # JWT / RBAC / 两级缓存 / 布隆 / 限流 / Redisson 锁 / MQ 事件
 ├── rv-system        # 用户、角色、权限、菜单、通知分发、事件消费幂等
-├── rv-content       # 作者/分类/书籍/章节/阅读/评分/评论/排行/积分/统计/内容安全
+├── rv-content       # 作者/分类/书籍/章节/阅读/评分/评论/排行/积分/权益/统计/内容安全
 ├── rv-crawl         # 书源适配器、同步任务状态机、重试/重放、作业日志、调度
 ├── rv-server        # 启动模块、schema.sql、种子数据、文件上传、OpenAPI
 ├── web-admin        # 管理后台（Vue 3 + Element Plus）
@@ -181,12 +182,13 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 - 唯一键幂等：`crawl_book_map(source_id, external_book_id)`、`content_chapter(book_id, chapter_no)`。
 - 任务状态 `PENDING → RUNNING → SUCCESS/FAILED`，管理端一键重放；全量任务重复执行 3 次零脏数据，每次执行写 `sys_job_log`。
 
-### 积分一致性
+### 积分一致性与权益闭环
 
-- `reader_points_account` + `reader_points_log`，**流水是事实来源**；变更走「条件更新 + version 乐观锁 + 重试」，扣减前校验余额。
-- 签到：`(user_id, sign_date)` 唯一键防重，Redis Bitmap 仅作展示加速。
-- 兑换：库存原子扣减、积分扣减、订单、权益同一事务；支持 `Idempotency-Key`，重复请求返回同一订单。
-- 对账接口 `POST /api/admin/points/reconcile`，演示数据差异为 0。
+- `reader_points_account` + `reader_points_log`，**流水是事实来源**；变更走单条原子条件更新（`balance = balance + delta`，扣减带 `balance >= |delta|`），并发在行锁上排队，**不做 CAS 重试**——RR 快照下「重读 version 再重试」读到的永远是本事务首个查询的快照，重试必然失败（实测 100 路并发 93 路以「账户繁忙」失败）。
+- 签到：`(user_id, sign_date)` 唯一键防重，Redis Bitmap 只做月视图读加速（`BITFIELD GET` 一次取整月；位图与库不一致时回源回填，脏缓存删键，不返回幽灵已签日）。
+- 兑换：`idempotencyKey` 必填，`uk_order_idem(user_id, idempotency_key)` 作并发仲裁点，撞键方 `SELECT ... FOR UPDATE` 回查 winner；同键并发死锁（S→X 锁升级）走整事务重试。库存、扣分、订单、权益同一事务，扣库存走 `stock = stock - 1` 条件更新。
+- 权益：`reader_entitlement` 按 `(user, targetType, targetId)` 唯一，重复购买转**续期叠加**（在原到期日上加 `rv.points.entitlement-days`，默认 7 天）；章节/整书券不传 `targetId` 直接 `40000`，不静默白扣积分。
+- 对账：`POST /api/admin/points/reconcile` 用一条 `LEFT JOIN + GROUP BY + HAVING` 聚合 SQL 检出差异（原为逐用户 N+1），`/reconcile/fix` 按流水求和改写余额并留 `RECONCILE_FIX` 流水；每日 03:10 定时巡检（错开采集 03:30）**只检测告警、不自动修正**。
 
 ---
 
@@ -213,7 +215,7 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 | POST | `/api/portal/sign-in` | 签到 |
 | GET | `/api/portal/sign-in/month` | 月签到 |
 | GET | `/api/portal/points/*` | 积分账户/流水/商品/订单 |
-| POST | `/api/portal/points/exchange` | 积分兑换 |
+| POST | `/api/portal/points/exchange` | 积分兑换（`idempotencyKey` 必填；虚拟券需 `targetId`） |
 
 </details>
 
@@ -240,7 +242,8 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 | POST | `/api/admin/crawl/tasks/{id}/retry` | 失败重放 |
 | GET/POST/PUT/DELETE | `/api/admin/points/goods` | 积分商品 |
 | GET | `/api/admin/points/orders` | 兑换订单 |
-| POST | `/api/admin/points/reconcile` | 积分对账 |
+| POST | `/api/admin/points/reconcile` | 积分对账（差异清单） |
+| POST | `/api/admin/points/reconcile/fix` | 一键修正（按流水改写余额，留 `RECONCILE_FIX` 流水） |
 
 </details>
 
@@ -251,7 +254,7 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 ## ✅ 验证与截图
 
 ```bash
-# 后端测试（H2 内存库，不需要 MySQL/Redis/Rabbit）
+# 后端测试（H2 内存库，不需要 MySQL/Redis/Rabbit）——当前 82 用例
 mvn -B test
 
 # 健康检查
@@ -262,6 +265,9 @@ $env:RV_ADMIN_URL='http://localhost:8081'
 $env:RV_PORTAL_URL='http://localhost:8082'
 $env:RV_API_URL='http://localhost:18080'
 node tools/e2e/verify.mjs
+
+# 积分链路专项（付费墙 / 兑换幂等 / 对账）
+node tools/e2e/verify-points.mjs
 ```
 
 实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。CI（`.github/workflows/ci.yml`）在每次推送与 PR 上跑 `mvn -B test` 与两端前端构建。
@@ -273,7 +279,10 @@ node tools/e2e/verify.mjs
 | ![门户首页](docs/screenshots/portal-home.png) | 阅读社区首页 |
 | ![书详情](docs/screenshots/portal-book-detail.png) | 书籍详情与目录 |
 | ![阅读器](docs/screenshots/portal-reader.png) | 章节阅读器 |
+| ![付费墙](docs/screenshots/e2e-points/portal-paywall-logged.png) | VIP 章节付费墙（无权益拦截） |
+| ![解锁后](docs/screenshots/e2e-points/portal-reader-unlocked.png) | 兑换权益后就地解锁 |
 | ![个人中心](docs/screenshots/portal-profile.png) | 签到、积分、兑换 |
+| ![积分对账](docs/screenshots/e2e-points/admin-points-reconcile.png) | 积分对账与一键修正 |
 
 ---
 
@@ -281,6 +290,7 @@ node tools/e2e/verify.mjs
 
 - [项目实施计划（解析 + 8 周路线）](docs/ReadVerse-项目实施计划.md)
 - [编码标准（判断性规则）](docs/coding-standards.md)
+- [积分链路优化（SPEC / 设计 / 变更说明）](docs/积分链路优化/变更说明-积分链路优化.md)
 - [Docker Desktop 部署说明](docs/docker-deployment.md)
 - [无 Docker 时的本地备用启动](docs/local-start.md)
 - [验收记录](docs/verification.md)
