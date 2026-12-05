@@ -18,7 +18,8 @@
           <el-option label="已通过" value="APPROVED" />
           <el-option label="已驳回" value="REJECTED" />
         </el-select>
-        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+        <!-- F15：查询按钮统一 primary plain 无 icon，与书籍/评论/敏感词列表页同一形态 -->
+        <el-button type="primary" plain @click="search">查询</el-button>
         <el-button text @click="reset">重置</el-button>
       </div>
 
@@ -26,7 +27,8 @@
         <el-table-column label="作者" min-width="220">
           <template #default="{ row }">
             <div style="display:flex;align-items:center;gap:12px;">
-              <el-avatar :size="40" :src="row.avatar">{{ (row.name || '作')[0] }}</el-avatar>
+              <!-- 直角头像：全站圆角 0，唯一例外是状态胶囊（design.md §4 规则 2） -->
+              <el-avatar :size="40" :src="row.avatar" shape="square">{{ (row.name || '作')[0] }}</el-avatar>
               <div>
                 <div class="cell-title">{{ row.name }}</div>
                 <div class="cell-sub">{{ row.intro || '暂无简介' }}</div>
@@ -34,13 +36,17 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="bookCount" label="作品数" width="90" />
+        <el-table-column prop="bookCount" label="作品数" width="90">
+          <template #default="{ row }"><span class="amount">{{ row.bookCount }}</span></template>
+        </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" effect="plain" class="status-tag">{{ statusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createTime" label="创建时间" width="160" />
+        <el-table-column prop="createTime" label="创建时间" width="160">
+          <template #default="{ row }"><span class="cell-sub">{{ row.createTime }}</span></template>
+        </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button v-if="can('content:author:edit')" text type="primary" size="small" @click="openEdit(row)">编辑</el-button>
@@ -77,7 +83,7 @@
 
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { authorApi } from '../../api/content'
 import { useUserStore } from '../../stores/user'
 

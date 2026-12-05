@@ -1,14 +1,18 @@
 <template>
+  <!-- 「订户登记」：左油墨视觉版（双细线内框 + 剪报浮签，全局 login-visual/orbit-card）+ 右纸面表单 -->
   <div class="login-page">
     <div class="login-visual">
-      <div class="brand">BookHaven <span>书港</span></div>
+      <!-- 报头式品牌：站名「书港」+ 英文副题（.brand span 走全局砖红 ui 轨样式） -->
+      <div class="brand">书港 <span>BookHaven</span></div>
       <h1>让每一本书<br />都有它的回声</h1>
       <p>阅读社区 · 内容运营 · 数据采集 · 积分体系</p>
+      <!-- 剪报式浮签：只写产品事实词、不写具体数量（F14，Floor 规则 8：不造数据，
+           避免假数字随真实数据增长而腐烂），样式全在全局 orbit-card -->
       <div class="visual-orbit">
-        <div class="orbit-card card-a">30 本示例书籍</div>
-        <div class="orbit-card card-b">150 个章节</div>
-        <div class="orbit-card card-c">RBAC 权限</div>
-        <div class="orbit-card card-d">Redis 缓存</div>
+        <div class="orbit-card card-a">示例书库</div>
+        <div class="orbit-card card-b">章节连载</div>
+        <div class="orbit-card card-c">积分商城</div>
+        <div class="orbit-card card-d">三色权限</div>
       </div>
     </div>
     <div class="login-panel">
@@ -17,10 +21,12 @@
         <p class="sub">使用运营或管理员账号登录</p>
         <el-form :model="form" label-position="top" @submit.prevent="submit">
           <el-form-item label="用户名">
-            <el-input v-model="form.username" size="large" placeholder="请输入用户名" :prefix-icon="User" />
+            <!-- F27：autocomplete 交给浏览器密码管理器识别（用户名 username） -->
+            <el-input v-model="form.username" size="large" placeholder="请输入用户名" autocomplete="username" :prefix-icon="User" />
           </el-form-item>
           <el-form-item label="密码">
-            <el-input v-model="form.password" type="password" size="large" show-password placeholder="请输入密码" :prefix-icon="Lock" @keyup.enter="submit" />
+            <!-- F27：登录表单用 current-password；本页无注册模式，无需 new-password -->
+            <el-input v-model="form.password" type="password" size="large" show-password placeholder="请输入密码" autocomplete="current-password" :prefix-icon="Lock" @keyup.enter="submit" />
           </el-form-item>
           <el-button type="primary" size="large" class="login-btn" :loading="loading" @click="submit">进入后台</el-button>
         </el-form>
@@ -47,7 +53,8 @@ import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '../stores/user'
 
-const form = reactive({ username: 'admin', password: 'Admin@123' })
+// 表单默认值置空：不预填管理员明文密码；「演示账号」快捷填充按钮保留（F18：便利不变，安全信号修正）
+const form = reactive({ username: '', password: '' })
 const loading = ref(false)
 const router = useRouter()
 const route = useRoute()

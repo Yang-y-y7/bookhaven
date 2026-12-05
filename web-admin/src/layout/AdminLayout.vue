@@ -1,11 +1,12 @@
 <template>
   <el-container class="admin-shell">
     <el-aside :width="collapsed ? '72px' : '232px'" class="admin-aside">
+      <!-- 品牌区（报头式）：砖红字标 + 「书港」站名 + 英文副题，样式走全局 admin-aside / brand -->
       <div class="brand" :class="{ collapsed }">
-        <div class="brand-mark">BH</div>
+        <div class="brand-mark">港</div>
         <div v-if="!collapsed" class="brand-text">
-          <strong>BookHaven</strong>
-          <span>书港管理后台</span>
+          <strong>书港</strong>
+          <span>BookHaven Admin</span>
         </div>
       </div>
       <el-scrollbar class="menu-scroll">
@@ -53,7 +54,7 @@
             <el-icon :size="18"><Fold v-if="!collapsed" /><Expand v-else /></el-icon>
           </el-button>
           <el-breadcrumb separator="/">
-            <el-breadcrumb-item>BookHaven</el-breadcrumb-item>
+            <el-breadcrumb-item>书港</el-breadcrumb-item>
             <el-breadcrumb-item>{{ route.meta.title || '管理后台' }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>
@@ -65,7 +66,8 @@
           </el-badge>
           <el-dropdown trigger="click" @command="onCommand">
             <div class="user-chip">
-              <el-avatar :size="32" :src="store.user?.avatar">{{ (store.user?.nickname || 'R')[0] }}</el-avatar>
+              <!-- shape=square：报纸风全站直角，头像不做圆形气泡 -->
+              <el-avatar :size="32" shape="square" :src="store.user?.avatar">{{ (store.user?.nickname || 'R')[0] }}</el-avatar>
               <div class="user-meta">
                 <strong>{{ store.user?.nickname || '未登录' }}</strong>
                 <span>{{ roleText }}</span>
@@ -92,8 +94,14 @@
     </el-container>
 
     <el-drawer v-model="showNotify" title="站内通知" size="380px">
+      <!-- 顶部工具条：全部已读按钮，未读为 0 时禁用（F11，对齐门户通知中心能力） -->
+      <div class="notify-toolbar">
+        <el-button size="small" text type="primary" :disabled="unread === 0" @click="markAllRead">全部已读</el-button>
+      </div>
       <div v-if="notifications.length === 0" class="empty-text">暂时没有新通知</div>
-      <div v-for="item in notifications" :key="item.id" class="notify-item" :class="{ unread: !item.isRead }">
+      <!-- 通知项可点击置为已读，未读高亮样式保持不变 -->
+      <div v-for="item in notifications" :key="item.id" class="notify-item" :class="{ unread: !item.isRead }"
+        @click="markOneRead(item)">
         <div class="notify-title">{{ item.title }}</div>
         <div class="notify-content">{{ item.content }}</div>
         <div class="notify-time">{{ item.createTime }}</div>
@@ -146,11 +154,35 @@ const roleText = computed(() => {
 
 async function loadNotify() {
   try {
-    unread.value = await notifyApi.unreadCount()
+    // Number 强转：后端若把计数序列化为字符串（如 "0"），truthy 字符串会让 0 值徽标错误显示
+    unread.value = Number(await notifyApi.unreadCount()) || 0
     const page: any = await notifyApi.page({ current: 1, size: 20 })
     notifications.value = page.records || []
   } catch (e) {
     // notification is non-critical
+  }
+}
+
+/** 点击单条通知置为已读：仅未读项调接口，本地未读徽标联动递减；失败不打断浏览（拦截器统一报错）。 */
+async function markOneRead(item: any) {
+  if (item.isRead) return
+  try {
+    await notifyApi.markRead(item.id)
+    item.isRead = true
+    unread.value = Math.max(0, unread.value - 1)
+  } catch (e) {
+    // 已读标记失败时保留未读状态，用户可重试
+  }
+}
+
+/** 一键全部已读：调接口后本地同步列表与未读徽标清零，避免整页重拉。 */
+async function markAllRead() {
+  try {
+    await notifyApi.markAllRead()
+    notifications.value.forEach((n) => (n.isRead = true))
+    unread.value = 0
+  } catch (e) {
+    // 拦截器已提示错误，状态不变
   }
 }
 
@@ -168,7 +200,8 @@ async function loadPendingReview() {
   if (!store.hasPerm('content:chapter:review')) return
   try {
     const stats: any = await contentSecurityApi.stats()
-    pendingReview.value = stats.pendingReview || 0
+    // Number 强转：同上，防止字符串 "0" 让「章节管理」徽标在无待复核时仍然显示
+    pendingReview.value = Number(stats.pendingReview) || 0
   } catch (e) {
     // badge is non-critical
   }
@@ -192,6 +225,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 菜单徽标行：章名与待复核数并排 */
 .menu-item-with-badge {
   display: inline-flex;
   align-items: center;
@@ -200,5 +234,19 @@ onBeforeUnmount(() => {
 .review-badge :deep(.el-badge__content) {
   position: static;
   transform: none;
+}
+/* 抽屉顶部工具条：全部已读按钮右对齐（F11） */
+.notify-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+/* 通知项可点击置已读：手型提示 */
+.notify-item {
+  cursor: pointer;
+}
+/* 报纸风直角兜底：全局只压平了 is-round，头部的圆形图标按钮（折叠/铃铛）需在此补直角 */
+.el-button.is-circle {
+  border-radius: 0;
 }
 </style>

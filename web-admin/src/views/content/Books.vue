@@ -23,7 +23,8 @@
         <el-select v-model="query.categoryId" clearable placeholder="全部分类" style="width: 160px">
           <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+        <!-- 查询按钮：primary plain 无 icon，与评论/敏感词列表页同一形态（F15） -->
+        <el-button type="primary" plain @click="search">查询</el-button>
         <el-button text @click="reset">重置</el-button>
         <div class="spacer"></div>
         <span class="cell-sub">共 {{ total }} 本</span>
@@ -34,7 +35,7 @@
           <template #default="{ row }">
             <div style="display:flex;gap:12px;align-items:center;">
               <el-image :src="row.coverUrl" fit="cover" class="cover-thumb">
-                <template #error><div class="cover-thumb" style="display:grid;place-items:center;font-size:11px;">无封面</div></template>
+                <template #error><div class="cover-thumb" style="display:grid;place-items:center;font-size:12px;">无封面</div></template>
               </el-image>
               <div>
                 <div class="cell-title">{{ row.title }}</div>
@@ -50,13 +51,19 @@
             <el-tag :type="statusType(row.status)" effect="plain" class="status-tag">{{ statusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="chapterCount" label="章节" width="70" />
-        <el-table-column prop="wordCount" label="字数" width="90">
-          <template #default="{ row }">{{ (row.wordCount || 0).toLocaleString() }}</template>
+        <el-table-column prop="chapterCount" label="章节" width="70">
+          <template #default="{ row }"><span class="amount">{{ row.chapterCount }}</span></template>
         </el-table-column>
-        <el-table-column prop="visitCount" label="访问" width="90" />
+        <el-table-column prop="wordCount" label="字数" width="90">
+          <template #default="{ row }"><span class="amount">{{ (row.wordCount || 0).toLocaleString() }}</span></template>
+        </el-table-column>
+        <el-table-column prop="visitCount" label="访问" width="90">
+          <template #default="{ row }"><span class="amount">{{ row.visitCount }}</span></template>
+        </el-table-column>
         <el-table-column prop="score" label="评分" width="80">
-          <template #default="{ row }"><span style="color:#b06b4b;font-weight:600;">{{ Number(row.score || 0).toFixed(1) }}</span></template>
+          <!-- F16：列级数值不再占用砖红——砖红是唯一信号色，只留给链接/当前态/主按钮等关键位（DESIGN.md §2），
+               表格列内数值统一墨色粗体强调 -->
+          <template #default="{ row }"><span class="amount score">{{ Number(row.score || 0).toFixed(1) }}</span></template>
         </el-table-column>
         <el-table-column label="更新时间" width="150">
           <template #default="{ row }"><span class="cell-sub">{{ row.updateTime }}</span></template>
@@ -106,7 +113,8 @@
         </div>
         <el-form-item label="封面">
           <div style="display:flex;gap:12px;align-items:flex-start;width:100%;">
-            <el-image v-if="form.coverUrl" :src="form.coverUrl" fit="cover" style="width:72px;height:96px;border-radius:8px;" />
+            <!-- 封面预览：直角压印，禁止旧版圆角 -->
+            <el-image v-if="form.coverUrl" :src="form.coverUrl" fit="cover" class="cover-preview" />
             <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
               <el-input v-model="form.coverUrl" placeholder="封面图片 URL，或点击右侧上传" />
               <el-upload :show-file-list="false" :http-request="uploadCover" accept="image/*">
@@ -141,12 +149,15 @@
  */
 
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { authorApi, bookApi, categoryApi, uploadApi } from '../../api/content'
+import { confirmDanger } from '../../utils/confirm'
 import { useUserStore } from '../../stores/user'
 
 const store = useUserStore()
+const route = useRoute()
 const loading = ref(false)
 const saving = ref(false)
 const uploading = ref(false)
@@ -221,8 +232,14 @@ async function save() {
     saving.value = false
   }
 }
+/**
+ * 上/下架（F19）：下架影响读者端可见性，先二次确认再调接口；上架无破坏性免确认。
+ * 既有调用逻辑不变，仅在下架分支前置确认。
+ */
 async function togglePublish(row: any) {
   if (row.status === 'ON_SHELF') {
+    // F14：下架为危险操作，走统一确认封装（确认按钮不自动抢焦点，防回车误触）
+    await confirmDanger(`确定下架《${row.title}》吗？下架后读者端立即不可见。`, '下架确认')
     await bookApi.unpublish(row.id)
     ElMessage.success('已下架')
   } else {
@@ -232,7 +249,9 @@ async function togglePublish(row: any) {
   load()
 }
 async function remove(row: any) {
-  await ElMessageBox.confirm(`确定删除《${row.title}》吗？章节也会一并删除。`, '删除确认', { type: 'warning' })
+  // F5：删除为不可逆危险操作，换统一确认封装 confirmDanger（确认按钮不自动抢焦点，防回车误触）；
+  // 文案补波及面——删除书籍会连带删除该书全部章节（章数取列表行数据 chapterCount）
+  await confirmDanger(`确定删除《${row.title}》吗？将连带删除该书全部 ${row.chapterCount || 0} 章，删除后不可恢复。`, '删除确认')
   await bookApi.remove(row.id)
   ElMessage.success('已删除')
   load()
@@ -249,6 +268,29 @@ async function uploadCover(options: any) {
 }
 
 onMounted(async () => {
+  // F21：支持 /content/books?keyword=xx 直达过滤（评论管理页书名跳转入口），进页前预填关键字再加载
+  const keyword = route.query.keyword
+  if (typeof keyword === 'string' && keyword.trim()) {
+    query.keyword = keyword.trim()
+  }
   await Promise.all([loadOptions(), load()])
 })
 </script>
+
+<style scoped>
+/* F16：评分列级数值降墨色（DESIGN.md 砖红配额——信号色只给链接/当前态/主按钮，列数值用粗墨强调） */
+.score {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+/* 弹窗封面预览：直角 + 压印纸影，对齐全局 cover-thumb 语言 */
+.cover-preview {
+  width: 72px;
+  height: 96px;
+  border-radius: 0;
+  object-fit: cover;
+  background: var(--color-paper-3);
+  box-shadow: 2px 2px 0 var(--color-paper-3);
+}
+</style>

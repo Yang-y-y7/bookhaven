@@ -11,7 +11,9 @@ export const bookApi = {
 }
 
 export const chapterApi = {
-  list: (bookId?: string) => http.get('/admin/chapters', { params: { bookId } }) as Promise<any[]>,
+  // 章节列表：bookId/status 均可选（F2）；跨书待复核视图只传 status=PENDING_REVIEW，不传 bookId
+  list: (bookId?: string, status?: string) =>
+    http.get('/admin/chapters', { params: { bookId, status } }) as Promise<any[]>,
   detail: (id: string) => http.get(`/admin/chapters/${id}`) as Promise<any>,
   create: (data: any) => http.post('/admin/chapters', data) as Promise<any>,
   update: (id: string, data: any) => http.put(`/admin/chapters/${id}`, data) as Promise<any>,

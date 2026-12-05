@@ -9,8 +9,9 @@
         <el-select v-model="triggerSource" placeholder="选择书源" style="width: 220px">
           <el-option v-for="s in sources" :key="s.id" :label="s.name" :value="s.id" />
         </el-select>
-        <el-button type="primary" :disabled="!triggerSource" @click="trigger('FULL')">触发全量</el-button>
-        <el-button :disabled="!triggerSource" @click="trigger('INCR')">触发增量</el-button>
+        <!-- 触发类按钮：请求期间 loading 禁用防连点；采集为长任务，提交后 toast 提示并在任务列表跟踪状态（F13/F29） -->
+        <el-button type="primary" :loading="triggering" :disabled="!triggerSource" @click="trigger('FULL')">触发全量</el-button>
+        <el-button :loading="triggering" :disabled="!triggerSource" @click="trigger('INCR')">触发增量</el-button>
       </div>
     </div>
 
@@ -64,7 +65,10 @@
       <el-table :data="logs" style="width:100%">
         <el-table-column prop="jobName" label="作业" width="160" />
         <el-table-column label="状态" width="100">
-          <template #default="{ row }"><el-tag :type="row.state === 'SUCCESS' ? 'success' : row.state === 'FAILED' ? 'danger' : 'warning'" effect="plain">{{ row.state }}</el-tag></template>
+          <!-- 作业日志状态：复用任务表同一套中文映射与 status-tag 类型（后端日志枚举全集 SUCCESS/FAILED/RUNNING，F14） -->
+          <template #default="{ row }">
+            <el-tag :type="stateType(row.state)" effect="plain" class="status-tag">{{ stateText(row.state) }}</el-tag>
+          </template>
         </el-table-column>
         <el-table-column prop="successCount" label="成功" width="80" />
         <el-table-column prop="failCount" label="失败" width="80" />
@@ -85,6 +89,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { crawlApi } from '../../api/crawl'
+import { confirmDanger } from '../../utils/confirm'
 import { useUserStore } from '../../stores/user'
 
 const store = useUserStore()
@@ -94,6 +99,8 @@ const logs = ref<any[]>([])
 const sources = ref<any[]>([])
 const total = ref(0)
 const triggerSource = ref('')
+// 触发请求进行中标记：true 时触发按钮 loading（el-button loading 态自动禁用），防连点
+const triggering = ref(false)
 const query = reactive({ current: 1, size: 10, state: '' })
 const can = (code: string) => store.hasPerm(code)
 
@@ -116,10 +123,29 @@ async function retry(row: any) {
   ElMessage.success(`重放完成：${task.state} · ${task.message || ''}`)
   load()
 }
+/**
+ * 手动触发全量/增量同步：请求期间置 triggering 防连点，完成后 toast 反馈并刷新任务与日志列表。
+ * 全量同步耗时较长，执行前先弹确认（F13）；增量免确认；用户取消则不发起请求。
+ */
 async function trigger(type: string) {
-  const task: any = await crawlApi.trigger(triggerSource.value, type)
-  ElMessage.success(`任务结束：${task.state} · ${task.message || ''}`)
-  load()
+  if (triggering.value) return
+  // 全量同步二次确认（F13/F14）：危险操作走统一确认封装（不抢焦点），取消时直接返回不打断页面
+  if (type === 'FULL') {
+    try {
+      await confirmDanger('全量同步耗时较长，确定执行？', '触发确认')
+    } catch {
+      return
+    }
+  }
+  triggering.value = true
+  try {
+    await crawlApi.trigger(triggerSource.value, type)
+    // F29：全量/增量提交后不等执行结果措辞——按「已提交」语义提示，用户在任务列表跟踪状态
+    ElMessage.success('任务已提交，可在列表跟踪状态')
+    load()
+  } finally {
+    triggering.value = false
+  }
 }
 onMounted(async () => {
   sources.value = await crawlApi.sources()

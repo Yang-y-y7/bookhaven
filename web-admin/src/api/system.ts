@@ -21,5 +21,9 @@ export const roleApi = {
 
 export const notifyApi = {
   unreadCount: () => http.get('/admin/notifications/unread-count') as Promise<number>,
-  page: (params: any) => http.get('/admin/notifications', { params }) as Promise<any>
+  page: (params: any) => http.get('/admin/notifications', { params }) as Promise<any>,
+  // 标记单条通知已读（后端 NotifyController 已有 PUT /{id}/read，与门户 notifyApi 同构）
+  markRead: (id: string) => http.put(`/admin/notifications/${id}/read`) as Promise<any>,
+  // 一键全部已读（PUT /read-all）
+  markAllRead: () => http.put('/admin/notifications/read-all') as Promise<any>
 }

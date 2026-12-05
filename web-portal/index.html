@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- F23 防 FOUC：首屏渲染前同步恢复夜间档，避免夜档读者先闪白纸再变黑；
+         运行时切换仍由 PortalLayout 的 applyTheme 负责，此处只做初始态对齐 -->
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('bh-theme') === 'night') {
+            document.documentElement.setAttribute('data-theme', 'night')
+          }
+        } catch (e) { /* localStorage 不可用（隐私模式等）时静默跳过，走默认日间版 */ }
+      })();
+    </script>
+    <!-- 报纸三族拉丁字体：加载失败时整栈回落 Georgia/宋体，报纸感不塌 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Spectral:ital,wght@0,400;0,500;1,400&family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>BookHaven 书港 · 阅读社区</title>
   </head>
   <body>

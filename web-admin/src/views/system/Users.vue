@@ -14,7 +14,8 @@
           <el-option label="正常" :value="1" />
           <el-option label="禁用" :value="0" />
         </el-select>
-        <el-button type="primary" @click="search">查询</el-button>
+        <!-- F15：查询按钮统一 primary plain 无 icon，与书籍/评论/敏感词列表页同一形态 -->
+        <el-button type="primary" plain @click="search">查询</el-button>
         <el-button text @click="reset">重置</el-button>
       </div>
 
@@ -34,7 +35,7 @@
         </el-table-column>
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
-            <el-switch :model-value="row.status === 1" @change="(v: boolean) => toggle(row, v)" />
+            <el-switch :model-value="row.status === 1" :before-change="() => beforeToggle(row)" />
           </template>
         </el-table-column>
         <el-table-column prop="lastLoginTime" label="最近登录" width="170">
@@ -76,6 +77,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { roleApi, userApi } from '../../api/system'
+import { confirmDanger } from '../../utils/confirm'
 import { useUserStore } from '../../stores/user'
 
 const store = useUserStore()
@@ -100,10 +102,31 @@ async function load() {
 }
 function search() { query.current = 1; load() }
 function reset() { query.keyword = ''; query.status = ''; query.current = 1; load() }
-async function toggle(row: any, value: boolean) {
-  await userApi.updateStatus(row.id, value ? 1 : 0)
-  row.status = value ? 1 : 0
-  ElMessage.success(value ? '账号已启用' : '账号已禁用')
+/**
+ * 状态开关切换（F12）：先于开关变更触发（before-change 手动受控）。
+ * 1) 目标为当前登录账号时直接拦截，防止自禁锁死；2) 二次确认，文案带该用户名；
+ * 3) 确认后才调接口并更新行数据；用户取消或接口失败时返回 false，开关回显不变。
+ */
+async function beforeToggle(row: any): Promise<boolean> {
+  // 当前登录用户取自 user store（UserInfo.id），两侧序列化类型统一转字符串比对
+  if (String(row.id) === String(store.user?.id)) {
+    ElMessage.warning('不能禁用当前登录账号')
+    return false
+  }
+  const disabling = row.status === 1
+  try {
+    // F14：禁用账号为危险操作，走统一确认封装（确认按钮不自动抢焦点）；启用同样复用同型弹窗
+    await confirmDanger(
+      `确定${disabling ? '禁用' : '启用'}账号「${row.username}」吗？${disabling ? '禁用后该账号将无法登录。' : ''}`,
+      '状态变更确认'
+    )
+  } catch {
+    return false // 用户取消确认，开关保持原状态
+  }
+  await userApi.updateStatus(row.id, disabling ? 0 : 1)
+  row.status = disabling ? 0 : 1
+  ElMessage.success(disabling ? '账号已禁用' : '账号已启用')
+  return true
 }
 function openRoles(row: any) {
   currentUser.value = row

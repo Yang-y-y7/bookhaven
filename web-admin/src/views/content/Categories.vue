@@ -13,15 +13,17 @@
     <div class="panel table-panel">
       <el-table v-loading="loading" :data="tree" row-key="id" :tree-props="{ children: 'children' }" default-expand-all style="width:100%">
         <el-table-column prop="name" label="分类名称" min-width="220">
-          <template #default="{ row }"><span style="font-weight:600;">{{ row.name }}</span></template>
+          <template #default="{ row }"><span class="cell-title">{{ row.name }}</span></template>
         </el-table-column>
         <el-table-column prop="code" label="编码" width="160" />
-        <el-table-column prop="sort" label="排序" width="90" />
+        <el-table-column prop="sort" label="排序" width="90">
+          <template #default="{ row }"><span class="amount">{{ row.sort }}</span></template>
+        </el-table-column>
         <el-table-column prop="icon" label="图标" width="120">
           <template #default="{ row }"><span class="cell-sub">{{ row.icon || '—' }}</span></template>
         </el-table-column>
         <el-table-column label="状态" width="100">
-          <template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'info'" effect="plain">{{ row.status === 1 ? '启用' : '停用' }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'info'" effect="plain" class="status-tag">{{ row.status === 1 ? '启用' : '停用' }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
