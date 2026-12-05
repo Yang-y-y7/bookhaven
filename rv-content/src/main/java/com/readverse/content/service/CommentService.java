@@ -24,6 +24,7 @@ import com.readverse.framework.security.SecurityUtils;
 import com.readverse.system.entity.SysUser;
 import com.readverse.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,7 @@ import java.util.stream.Collectors;
  * 评论文本写操作后以 BookService.detailKey 失效书籍详情缓存（commentCount 新鲜度）。
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class CommentService {
 
@@ -105,8 +107,14 @@ public class CommentService {
         // 未入库无实体 id，历史 biz_id 固定 0，可追溯靠 remark 内容摘要 + operator_id（发表者）
         List<String> hits = sensitiveWordService.scan(request.content());
         if (!hits.isEmpty()) {
-            auditLogService.record(AuditLogService.BIZ_COMMENT, 0L, "REJECTED", userId,
-                    "NONE", "REJECTED", excerpt(request.content(), 100));
+            // 独立事务留痕：紧接着的 throw 会回滚本方法事务，同事务写入的留痕会被一并回滚
+            try {
+                auditLogService.recordIndependent(AuditLogService.BIZ_COMMENT, 0L, "REJECTED", userId,
+                        "NONE", "REJECTED", excerpt(request.content(), 100));
+            } catch (Exception e) {
+                // 留痕失败不得改变拒绝语义：用户仍应收到 SENSITIVE_WORD_HIT 而不是 500
+                log.warn("Comment rejection audit failed, content length={}", request.content().length(), e);
+            }
             throw new BizException(ErrorCode.SENSITIVE_WORD_HIT);
         }
         // 评论目标书籍必须存在，防脏评论

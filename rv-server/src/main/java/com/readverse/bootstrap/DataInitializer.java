@@ -139,80 +139,46 @@ public class DataInitializer implements ApplicationRunner {
 
     private Map<String, Long> seedPermissions() {
         Map<String, Long> ids = new HashMap<>();
-        Long dashboard = perm(0L, "menu:dashboard", "数据看板", "MENU", "/dashboard", "dashboard/index", "DataLine", 1, true);
-        Long content = perm(0L, "menu:content", "内容管理", "MENU", "/content", "Layout", "Reading", 2, true);
-        Long books = perm(content, "menu:content:books", "书籍管理", "MENU", "/content/books", "content/books/index", "Notebook", 1, true);
-        Long chapters = perm(content, "menu:content:chapters", "章节管理", "MENU", "/content/chapters", "content/chapters/index", "Document", 2, true);
-        Long authors = perm(content, "menu:content:authors", "作者管理", "MENU", "/content/authors", "content/authors/index", "User", 3, true);
-        Long categories = perm(content, "menu:content:categories", "分类管理", "MENU", "/content/categories", "content/categories/index", "Collection", 4, true);
-        Long operation = perm(0L, "menu:operation", "采集运营", "MENU", "/operation", "Layout", "Connection", 3, true);
-        Long sources = perm(operation, "menu:operation:sources", "书源管理", "MENU", "/operation/sources", "operation/sources/index", "Link", 1, true);
-        Long tasks = perm(operation, "menu:operation:tasks", "采集任务", "MENU", "/operation/tasks", "operation/tasks/index", "List", 2, true);
-        Long points = perm(0L, "menu:points", "积分运营", "MENU", "/points", "Layout", "Coin", 4, true);
-        Long goods = perm(points, "menu:points:goods", "积分商品", "MENU", "/points/goods", "points/goods/index", "Goods", 1, true);
-        Long orders = perm(points, "menu:points:orders", "兑换订单", "MENU", "/points/orders", "points/orders/index", "Tickets", 2, true);
-        Long system = perm(0L, "menu:system", "系统管理", "MENU", "/system", "Layout", "Setting", 5, true);
-        Long sysUsers = perm(system, "menu:system:users", "用户管理", "MENU", "/system/users", "system/users/index", "UserFilled", 1, true);
-        Long sysRoles = perm(system, "menu:system:roles", "角色权限", "MENU", "/system/roles", "system/roles/index", "Key", 2, true);
+        Map<String, Long> menus = new HashMap<>();
+        menu(ids, menus, 0L, "menu:dashboard", "数据看板", "/dashboard", "dashboard/index", "DataLine", 1);
+        menu(ids, menus, 0L, "menu:content", "内容管理", "/content", "Layout", "Reading", 2);
+        Long content = menus.get("menu:content");
+        menu(ids, menus, content, "menu:content:books", "书籍管理", "/content/books", "content/books/index", "Notebook", 1);
+        menu(ids, menus, content, "menu:content:chapters", "章节管理", "/content/chapters", "content/chapters/index", "Document", 2);
+        menu(ids, menus, content, "menu:content:authors", "作者管理", "/content/authors", "content/authors/index", "User", 3);
+        menu(ids, menus, content, "menu:content:categories", "分类管理", "/content/categories", "content/categories/index", "Collection", 4);
+        menu(ids, menus, content, "menu:content:comments", "评论管理", "/content/comments", "content/comments/index", "ChatDotRound", 5);
+        menu(ids, menus, content, "menu:content:sensitive-words", "敏感词库", "/content/sensitive-words", "content/sensitive-words/index", "Lock", 6);
+        menu(ids, menus, 0L, "menu:operation", "采集运营", "/operation", "Layout", "Connection", 3);
+        Long operation = menus.get("menu:operation");
+        menu(ids, menus, operation, "menu:operation:sources", "书源管理", "/operation/sources", "operation/sources/index", "Link", 1);
+        menu(ids, menus, operation, "menu:operation:tasks", "采集任务", "/operation/tasks", "operation/tasks/index", "List", 2);
+        menu(ids, menus, 0L, "menu:points", "积分运营", "/points", "Layout", "Coin", 4);
+        Long points = menus.get("menu:points");
+        menu(ids, menus, points, "menu:points:goods", "积分商品", "/points/goods", "points/goods/index", "Goods", 1);
+        menu(ids, menus, points, "menu:points:orders", "兑换订单", "/points/orders", "points/orders/index", "Tickets", 2);
+        menu(ids, menus, 0L, "menu:system", "系统管理", "/system", "Layout", "Setting", 5);
+        Long system = menus.get("menu:system");
+        menu(ids, menus, system, "menu:system:users", "用户管理", "/system/users", "system/users/index", "UserFilled", 1);
+        menu(ids, menus, system, "menu:system:roles", "角色权限", "/system/roles", "system/roles/index", "Key", 2);
 
-        ids.put("menu:dashboard", dashboard);
-        ids.put("menu:content", content);
-        ids.put("menu:content:books", books);
-        ids.put("menu:content:chapters", chapters);
-        ids.put("menu:content:authors", authors);
-        ids.put("menu:content:categories", categories);
-        ids.put("menu:operation", operation);
-        ids.put("menu:operation:sources", sources);
-        ids.put("menu:operation:tasks", tasks);
-        ids.put("menu:points", points);
-        ids.put("menu:points:goods", goods);
-        ids.put("menu:points:orders", orders);
-        ids.put("menu:system", system);
-        ids.put("menu:system:users", sysUsers);
-        ids.put("menu:system:roles", sysRoles);
-
-        button(ids, books, "content:book:list", "书籍查询", 1);
-        button(ids, books, "content:book:add", "新增书籍", 2);
-        button(ids, books, "content:book:edit", "编辑书籍", 3);
-        button(ids, books, "content:book:delete", "删除书籍", 4);
-        button(ids, books, "content:book:publish", "上下架", 5);
-        button(ids, chapters, "content:chapter:list", "章节查询", 1);
-        button(ids, chapters, "content:chapter:add", "新增章节", 2);
-        button(ids, chapters, "content:chapter:edit", "编辑章节", 3);
-        button(ids, chapters, "content:chapter:delete", "删除章节", 4);
-        button(ids, chapters, "content:chapter:publish", "发布章节", 5);
-        button(ids, authors, "content:author:list", "作者查询", 1);
-        button(ids, authors, "content:author:add", "新增作者", 2);
-        button(ids, authors, "content:author:edit", "编辑作者", 3);
-        button(ids, authors, "content:author:delete", "删除作者", 4);
-        button(ids, authors, "content:author:audit", "审核作者", 5);
-        button(ids, categories, "content:category:list", "分类查询", 1);
-        button(ids, categories, "content:category:add", "新增分类", 2);
-        button(ids, categories, "content:category:edit", "编辑分类", 3);
-        button(ids, categories, "content:category:delete", "删除分类", 4);
-        button(ids, sources, "crawl:source:list", "书源查询", 1);
-        button(ids, sources, "crawl:source:add", "新增书源", 2);
-        button(ids, sources, "crawl:source:edit", "编辑书源", 3);
-        button(ids, sources, "crawl:source:delete", "删除书源", 4);
-        button(ids, sources, "crawl:source:test", "测试书源", 5);
-        button(ids, tasks, "crawl:task:list", "任务查询", 1);
-        button(ids, tasks, "crawl:task:retry", "重试任务", 2);
-        button(ids, goods, "points:goods:list", "商品查询", 1);
-        button(ids, goods, "points:goods:add", "新增商品", 2);
-        button(ids, goods, "points:goods:edit", "编辑商品", 3);
-        button(ids, goods, "points:goods:delete", "删除商品", 4);
-        button(ids, orders, "points:order:list", "订单查询", 1);
-        button(ids, sysUsers, "system:user:list", "用户查询", 1);
-        button(ids, sysUsers, "system:user:edit", "用户编辑", 2);
-        button(ids, sysRoles, "system:role:list", "角色查询", 1);
-        button(ids, sysRoles, "system:role:add", "新增角色", 2);
-        button(ids, sysRoles, "system:role:edit", "编辑角色", 3);
-        button(ids, sysRoles, "system:role:delete", "删除角色", 4);
-        button(ids, sysRoles, "system:role:assign", "分配权限", 5);
-        button(ids, system, "system:permission:list", "权限查询", 1);
-        button(ids, system, "system:log:list", "操作日志", 2);
-        button(ids, dashboard, "stats:view", "看板查看", 1);
+        // 按钮权限统一来自 PermissionSeeds：新增权限码只改目录，全量种子自动跟上，不会漏登记
+        for (PermissionSeeds.Button seed : PermissionSeeds.buttons()) {
+            Long parentId = menus.get(seed.parentMenuCode());
+            if (parentId == null) {
+                throw new IllegalStateException("权限种子父菜单不存在: " + seed.parentMenuCode());
+            }
+            button(ids, parentId, seed.code(), seed.name(), seed.sort());
+        }
         return ids;
+    }
+
+    /** 创建 MENU 节点并同时登记到 code→id 索引，供子节点引用。 */
+    private void menu(Map<String, Long> ids, Map<String, Long> menus, Long parentId, String code,
+                      String name, String path, String component, String icon, int sort) {
+        Long id = perm(parentId, code, name, "MENU", path, component, icon, sort, true);
+        ids.put(code, id);
+        menus.put(code, id);
     }
 
     private Long perm(Long parentId, String code, String name, String type, String path,

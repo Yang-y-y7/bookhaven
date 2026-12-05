@@ -9,6 +9,8 @@ import com.readverse.content.mapper.ContentAuditLogMapper;
 import com.readverse.content.vo.AuditLogVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -33,6 +35,23 @@ public class AuditLogService {
     /** 记录一条审核/机审历史（与业务写入同事务时天然同事务提交）。 */
     public void record(String bizType, Long bizId, String action,
                        Long operatorId, String fromStatus, String toStatus, String remark) {
+        doRecord(bizType, bizId, action, operatorId, fromStatus, toStatus, remark);
+    }
+
+    /**
+     * 独立事务留痕：仅供「先留痕再抛异常拒绝」的路径使用——外层事务回滚不会带走这条记录。
+     *
+     * <p>反例警示：正常业务路径不要用它。章节复核、作者审核等场景若改成独立事务，
+     * 业务回滚后会留下「已通过复核」的假历史，比丢一条留痕更糟。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordIndependent(String bizType, Long bizId, String action,
+                                  Long operatorId, String fromStatus, String toStatus, String remark) {
+        doRecord(bizType, bizId, action, operatorId, fromStatus, toStatus, remark);
+    }
+
+    private void doRecord(String bizType, Long bizId, String action,
+                          Long operatorId, String fromStatus, String toStatus, String remark) {
         ContentAuditLog entity = new ContentAuditLog();
         entity.setBizType(bizType);
         entity.setBizId(bizId == null ? 0L : bizId);

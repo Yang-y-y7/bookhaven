@@ -1,0 +1,30 @@
+# 集成测试专用配置：H2 内存库 + 关闭外部中间件，保证测试可离线、可重复运行。
+# 生产配置见 application.yml；此处只覆盖测试必需项。
+spring:
+  datasource:
+    driver-class-name: org.h2.Driver
+    # MODE=MySQL：让 H2 接受 MySQL 方言（AUTO_INCREMENT / LIMIT m,n），DB_CLOSE_DELAY=-1 保证上下文存活期间库不消失
+    url: jdbc:h2:mem:readverse_test;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  sql:
+    init:
+      # 用精简测试 schema 替换生产的 MySQL 专用 DDL（schema.sql 含 information_schema + PREPARE，H2 无法执行）
+      schema-locations: classpath:schema-h2.sql
+  rabbitmq:
+    listener:
+      simple:
+        # 测试不消费 MQ：监听器不启动，避免无 broker 时的重连噪音
+        auto-startup: false
+
+rv:
+  # 关 Redis：TokenStore 切 InMemory、布隆走本地 BitSet、限流走本地窗口，整套链路不依赖外部服务
+  redis:
+    enabled: false
+  scheduler:
+    enabled: false
+  rate-limit:
+    enabled: false
+  cache:
+    enabled: false
+    bloom-enabled: false
