@@ -2,7 +2,9 @@
 
 > 从 0 到 1 构建的全栈阅读社区：**Spring Boot 3 + Vue 3 + MySQL + Redis**。
 > 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性与幂等、权益付费墙、书源同步状态机、DFA 内容机审」这些后端高频面试题，落成真实可运行的业务代码。
-> 双端共用一套「书评版」设计系统（[DESIGN.md](DESIGN.md)）：米白报纸、暖黑油墨、砖红是唯一的信号色。
+> 双端共用一套「书评版」设计系统：米白报纸、暖黑油墨、砖红是唯一的信号色。
+
+![管理后台](docs/screenshots/admin-dashboard.png)
 
 **在线演示（Docker Desktop）**
 
@@ -67,7 +69,7 @@ flowchart LR
 | 数据库 | MySQL 8.0，`schema.sql` 自动建表 + Java 种子数据 |
 | 消息 | RabbitMQ 主通道 + 本地事件总线自动降级（`FallbackEventPublisher`，无模式开关） |
 | 前端 | Vue 3.5、Vite 5.4、TypeScript、Element Plus 2.9、Pinia、ECharts |
-| 设计系统 | 「书评版」The Broadsheet（[DESIGN.md](DESIGN.md)）：OKLCH 色彩令牌 + 三轨字体，双端 `style.css` 同源 |
+| 设计系统 | 「书评版」The Broadsheet：OKLCH 色彩令牌 + 三轨字体，双端 `style.css` 同源 |
 | 文档 / 质量 | SpringDoc OpenAPI 2.8、JUnit 5、AssertJ、MockMvc + H2 集成测试、Playwright 验收、GitHub Actions CI |
 
 ---
@@ -86,9 +88,7 @@ bookhaven/
 ├── web-portal       # 读者门户（Vue 3 + Element Plus）
 ├── deploy           # docker-compose + MySQL 初始化脚本
 ├── docs             # 实施计划、验证记录、编码标准、截图
-├── tools/e2e        # Playwright 验收脚本（不参与构建）
-├── DESIGN.md        # 双端锁定设计基准（书评版 token / 版式 / 组件语言）
-└── PRODUCT.md       # 产品定义（用户、定位、能力与硬约束）
+└── tools/e2e        # Playwright 验收脚本（不参与构建）
 ```
 
 ---
@@ -195,7 +195,7 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 
 ### 前端设计系统（书评版）
 
-- 基准文件 [DESIGN.md](DESIGN.md)：把 Hallmark 的 Newsprint（报纸书评版）主题翻译到中文语境。双端 `style.css` 共用一套 OKLCH 令牌——报纸米白 `--color-paper`、暖黑油墨 `--color-ink`、发丝线 `--color-rule`、砖红 `--color-accent`；**砖红是唯一信号色**（链接、当前态、主按钮、榜单第一名），禁止第二强调色、渐变光晕与悬浮投影。
+- 把 Hallmark 的 Newsprint（报纸书评版）主题翻译到中文语境，形成双端锁定的设计基准。双端 `style.css` 共用一套 OKLCH 令牌——报纸米白 `--color-paper`、暖黑油墨 `--color-ink`、发丝线 `--color-rule`、砖红 `--color-accent`；**砖红是唯一信号色**（链接、当前态、主按钮、榜单第一名），禁止第二强调色、渐变光晕与悬浮投影。
 - 版式：全站圆角 0（状态胶囊 `999px` 为唯一例外）；区块之间 2px 重墨线、行之间 1px 发丝线；容器上限 1200px，宽屏只长留白；列表即版面——书单/章节/评论走行式列表而非卡片海；数字用 `tabular-nums` 粗体大号。
 - 字体三轨：标题 Zilla Slab + 宋体，正文 Spectral + 宋体（`justify` + 段首缩进），操作文字 Libre Franklin + 黑体（无衬线）；拉丁三族经 Google Fonts `display=swap` 引入，加载失败整栈回落 Georgia/宋体，不打包中文 web font。
 - Element Plus 走变量对齐：覆盖 `--el-color-primary / --el-border-radius-base / --el-font-family` 等，再对 `el-table`（表头重墨线）、`el-button`（直角/描边）、`el-dialog`（纸面板）、`el-pagination` 做报纸化覆盖，后台不出现默认蓝与圆角。
@@ -291,14 +291,23 @@ node tools/e2e/verify-points.mjs
 
 实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。CI（`.github/workflows/ci.yml`）在每次推送与 PR 上跑 `mvn -B test` 与两端前端构建。
 
-> 📷 截图待重拍：`docs/screenshots/` 下现有图片拍摄于「书评版」改版之前，页面已按 [DESIGN.md](DESIGN.md) 重排。复拍时启动整套服务后执行上面两个 Playwright 脚本即可覆盖同名文件。
+下列截图由 `tools/e2e` 的两支 Playwright 脚本直接产出（真实登录、真实接口、真实积分扣减），重跑脚本即覆盖同名文件，不需要手工截图。
+
+| 截图 | 说明 |
+|---|---|
+| ![管理后台](docs/screenshots/admin-dashboard.png) | 数据看板（编辑部晨会） |
+| ![书籍管理](docs/screenshots/admin-books.png) | 书籍 CRUD 与动态封面 |
+| ![门户首页](docs/screenshots/portal-home.png) | 头版：今日热门 + 阅读榜 |
+| ![书详情](docs/screenshots/portal-book-detail.png) | 书评版书页与目录 |
+| ![阅读器](docs/screenshots/portal-reader.png) | 纯正文纸面（报头页脚不渲染） |
+| ![个人中心](docs/screenshots/portal-profile.png) | 读者卡、签到日历、积分商城 |
+| ![付费墙](docs/screenshots/e2e-points/portal-paywall-logged.png) | VIP 章节付费墙（无权益拦截） |
+| ![解锁后](docs/screenshots/e2e-points/portal-reader-unlocked.png) | 兑换权益后就地解锁 |
 
 ---
 
 ## 📚 文档
 
-- [设计系统（书评版 token / 版式 / 组件语言）](DESIGN.md)
-- [产品定义（用户、定位、能力与硬约束）](PRODUCT.md)
 - [项目实施计划（解析 + 8 周路线）](docs/ReadVerse-项目实施计划.md)
 - [编码标准（判断性规则）](docs/coding-standards.md)
 - [积分链路优化（SPEC / 设计 / 变更说明）](docs/积分链路优化/变更说明-积分链路优化.md)
