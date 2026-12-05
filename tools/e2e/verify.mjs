@@ -1,11 +1,14 @@
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const CHROME = process.env.RV_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 const ADMIN = process.env.RV_ADMIN_URL || 'http://localhost:5173'
 const PORTAL = process.env.RV_PORTAL_URL || 'http://localhost:5174'
 const API = process.env.RV_API_URL || 'http://localhost:8080'
-const OUT = process.env.RV_OUT || new URL('../../docs/screenshots', import.meta.url).pathname
+// Windows 下 URL#pathname 返回 /E:/...，直接拼会变成 E:\E:\...，所以走 fileURLToPath
+const OUT = process.env.RV_OUT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'screenshots')
 fs.mkdirSync(OUT, { recursive: true })
 
 const errors = []
@@ -24,7 +27,7 @@ page.on('response', (res) => {
 })
 
 async function shot(name) {
-  await page.screenshot({ path: `${OUT}\\${name}.png`, fullPage: false })
+  await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: false })
   console.log('screenshot:', name)
 }
 

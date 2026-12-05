@@ -6,6 +6,7 @@ import com.readverse.content.dto.GoodsSaveRequest;
 import com.readverse.content.entity.PointsExchangeOrder;
 import com.readverse.content.entity.PointsGoods;
 import com.readverse.content.service.PointsService;
+import com.readverse.content.vo.ReconcileFixResultVO;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -68,11 +69,21 @@ public class AdminPointsController {
         return R.ok(pointsService.adminOrders(current, size));
     }
 
-    /** 积分对账：逐用户核对"流水求和 == 余额"，返回差异清单（空即全部一致）。 */
+    /** 积分对账：聚合核对"流水求和 == 余额"，返回差异清单（空即全部一致）。 */
     @PostMapping("/reconcile")
     @PreAuthorize("hasAuthority('points:order:list')")
     public R<List<String>> reconcile() {
         // 流水是事实来源：对出差异可依据流水修正余额
         return R.ok(pointsService.reconcile());
+    }
+
+    /**
+     * 一键修正对账差异：余额改回流水求和并留下 RECONCILE_FIX 流水。
+     * 权限复用 points:order:list（对账与修正是同一个运维动作，不新增权限点）。
+     */
+    @PostMapping("/reconcile/fix")
+    @PreAuthorize("hasAuthority('points:order:list')")
+    public R<ReconcileFixResultVO> fixReconcile() {
+        return R.ok(pointsService.fixReconcile());
     }
 }

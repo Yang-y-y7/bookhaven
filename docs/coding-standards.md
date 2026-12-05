@@ -42,5 +42,6 @@
 ## 测试 seam
 
 - HTTP 集成测试在 `rv-server/src/test/java/com/readverse/api`：MockMvc + 直接注入 `LoginUser`（不走 JWT）+ 每例清库。
-- 断言只走 public API；直接插库只用于 arrange，不能用来验证行为。
+- 断言只走 public API；直接插库只用于 arrange，不能用于验证行为。
+- 例外：断言的事实若**没有** public 读取接口（如权益过期时间、唯一键行数），允许只读回库核对，但必须在测试类 javadoc 写明「为什么行为断言区分不出来」。例：`PointsEntitlementApiTest` 的续期基准——从旧过期时间叠加还是从今天重算，当下都可读，差的 23 天要等 30 天才暴露。有了 public 接口后应改回接口断言。
 - 测试库是 H2（`MODE=MySQL`）+ 精简 schema，验证的是**事务与状态机语义**，不是 MySQL 方言兼容性；方言相关（幂等 ALTER、`ON DUPLICATE KEY UPDATE`）仍靠真实 MySQL 手工验收。

@@ -103,6 +103,10 @@ public class ChapterService {
         String key = "rv:chapter:" + id;
         ChapterDetailVO cached = cache.get(key, ChapterDetailVO.class);
         if (cached != null) {
+            // 缓存 key 不含用户维度：VIP 正文进缓存后仍必须按"当前读者"鉴权，否则付费墙被缓存旁路
+            if (Boolean.TRUE.equals(cached.isVip()) && !canReadVip(cached.bookId(), cached.id())) {
+                throw new BizException(ErrorCode.CHAPTER_LOCKED);
+            }
             return new ChapterDetailVO(cached.id(), cached.bookId(), cached.bookTitle(), cached.chapterNo(),
                     cached.title(), cached.content(), cached.isVip(), cached.wordCount(),
                     cached.prevChapterId(), cached.nextChapterId(), true);
@@ -118,7 +122,7 @@ public class ChapterService {
             cache.put(nullKey, "1", cacheProperties.getNullTtlSeconds());
             throw new BizException(ErrorCode.NOT_FOUND, "章节不存在");
         }
-        if (Boolean.TRUE.equals(chapter.getIsVip()) && !canReadVip(chapter)) {
+        if (Boolean.TRUE.equals(chapter.getIsVip()) && !canReadVip(chapter.getBookId(), chapter.getId())) {
             throw new BizException(ErrorCode.CHAPTER_LOCKED);
         }
         // 回源组装：书名 + 上下章导航 ID
@@ -145,8 +149,11 @@ public class ChapterService {
 
     /**
      * VIP 阅读权益校验：持有单章权益或整书权益（未过期）均可阅读。
+     *
+     * <p>入参只要 (bookId, chapterId) 而不是章节实体：缓存命中路径手里只有 VO，
+     * 没有实体可传。两条路径（缓存命中 / DB 回源）共用这一个谓词，语义不会漂移。
      */
-    private boolean canReadVip(ContentChapter chapter) {
+    private boolean canReadVip(Long bookId, Long chapterId) {
         Long userId = SecurityUtils.getUserIdOrNull();
         // 未登录用户视为无任何权益
         if (userId == null) {
@@ -156,7 +163,7 @@ public class ChapterService {
         Long chapterEntitlement = entitlementMapper.selectCount(Wrappers.<ReaderEntitlement>lambdaQuery()
                 .eq(ReaderEntitlement::getUserId, userId)
                 .eq(ReaderEntitlement::getTargetType, "CHAPTER")
-                .eq(ReaderEntitlement::getTargetId, chapter.getId())
+                .eq(ReaderEntitlement::getTargetId, chapterId)
                 .eq(ReaderEntitlement::getStatus, 1)
                 .and(q -> q.isNull(ReaderEntitlement::getExpireTime)
                         .or().gt(ReaderEntitlement::getExpireTime, LocalDateTime.now())));
@@ -167,7 +174,7 @@ public class ChapterService {
         Long bookEntitlement = entitlementMapper.selectCount(Wrappers.<ReaderEntitlement>lambdaQuery()
                 .eq(ReaderEntitlement::getUserId, userId)
                 .eq(ReaderEntitlement::getTargetType, "BOOK")
-                .eq(ReaderEntitlement::getTargetId, chapter.getBookId())
+                .eq(ReaderEntitlement::getTargetId, bookId)
                 .eq(ReaderEntitlement::getStatus, 1)
                 .and(q -> q.isNull(ReaderEntitlement::getExpireTime)
                         .or().gt(ReaderEntitlement::getExpireTime, LocalDateTime.now())));

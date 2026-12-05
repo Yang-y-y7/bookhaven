@@ -99,3 +99,123 @@ CREATE TABLE IF NOT EXISTS content_sensitive_word (
     -- 生产有 uk_word 唯一键：测试库缺失会让"重复导入"类缺陷漏网
     CONSTRAINT uk_word UNIQUE (word)
 );
+
+-- ===== 积分域（生产 schema.sql:258-340）=====
+-- 唯一键是兑换幂等 / 签到防重 / 权益续期的并发仲裁点，缺失会让相关缺陷在测试里漏网。
+
+CREATE TABLE IF NOT EXISTS reader_points_account (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    balance INT NOT NULL DEFAULT 0,
+    total_earned INT NOT NULL DEFAULT 0,
+    total_spent INT NOT NULL DEFAULT 0,
+    version INT NOT NULL DEFAULT 0,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_points_account UNIQUE (user_id)
+);
+
+CREATE TABLE IF NOT EXISTS reader_points_log (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    change_amount INT NOT NULL,
+    balance_after INT NOT NULL,
+    biz_type VARCHAR(30) NOT NULL,
+    -- 允许为 NULL：对账修正流水（RECONCILE_FIX）依赖"NULL 不参与去重"才能多次修正
+    biz_id BIGINT DEFAULT NULL,
+    remark VARCHAR(255) DEFAULT NULL,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_points_biz UNIQUE (biz_type, biz_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS reader_sign_in (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    sign_date DATE NOT NULL,
+    continuous_days INT NOT NULL DEFAULT 1,
+    reward_points INT NOT NULL DEFAULT 0,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_sign_in UNIQUE (user_id, sign_date)
+);
+
+CREATE TABLE IF NOT EXISTS points_goods (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    type VARCHAR(30) NOT NULL,
+    points_price INT NOT NULL,
+    stock INT NOT NULL DEFAULT 0,
+    status INT NOT NULL DEFAULT 1,
+    config_json VARCHAR(1000) DEFAULT NULL,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+
+CREATE TABLE IF NOT EXISTS points_exchange_order (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    order_no VARCHAR(50) NOT NULL,
+    user_id BIGINT NOT NULL,
+    goods_id BIGINT NOT NULL,
+    points_cost INT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'SUCCESS',
+    coupon_code VARCHAR(50) DEFAULT NULL,
+    idempotency_key VARCHAR(64) DEFAULT NULL,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_order_no UNIQUE (order_no),
+    CONSTRAINT uk_order_idem UNIQUE (user_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS reader_entitlement (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    target_type VARCHAR(20) NOT NULL,
+    target_id BIGINT NOT NULL,
+    source VARCHAR(30) NOT NULL,
+    expire_time TIMESTAMP DEFAULT NULL,
+    status INT NOT NULL DEFAULT 1,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_entitlement UNIQUE (user_id, target_type, target_id)
+);
+
+-- ===== 通知链路（对账告警验收需要真实写入通知）=====
+-- 缺这三张表时，对账任务的通知异常会被 try-catch 吞成日志，测试假绿。
+
+CREATE TABLE IF NOT EXISTS sys_role (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    code VARCHAR(50) NOT NULL,
+    name VARCHAR(50) NOT NULL,
+    description VARCHAR(255) DEFAULT NULL,
+    status INT NOT NULL DEFAULT 1,
+    sort INT NOT NULL DEFAULT 0,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_role_code UNIQUE (code)
+);
+
+CREATE TABLE IF NOT EXISTS sys_user_role (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_user_role UNIQUE (user_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS sys_notify (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    receiver_id BIGINT NOT NULL,
+    type VARCHAR(50) NOT NULL,
+    title VARCHAR(100) NOT NULL,
+    content VARCHAR(1000) NOT NULL,
+    biz_id BIGINT DEFAULT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);

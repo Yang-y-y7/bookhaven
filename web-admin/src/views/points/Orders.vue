@@ -57,8 +57,22 @@ async function load() {
 }
 async function reconcile() {
   const diffs = await goodsApi.reconcile()
-  if (!diffs.length) ElMessage.success('对账完成：账户余额与流水一致')
-  else ElMessageBox.alert(diffs.join('\n'), '发现差异', { type: 'warning' })
+  if (!diffs.length) {
+    ElMessage.success('对账完成：账户余额与流水一致')
+    return
+  }
+  // 对出差异后给一次性修正入口：修正会把余额拉回流水和并留下 RECONCILE_FIX 流水
+  try {
+    await ElMessageBox.confirm(
+      `发现 ${diffs.length} 个账户余额与流水不一致：\n${diffs.join('\n')}\n\n修正会以流水为准改写余额，并记录一条修正流水。`,
+      '发现差异',
+      { type: 'warning', confirmButtonText: '一键修正', cancelButtonText: '稍后处理' }
+    )
+  } catch {
+    return
+  }
+  const result: any = await goodsApi.fixReconcile()
+  ElMessage.success(`已修正 ${result.fixed} 个账户（检出 ${result.checked} 个）`)
 }
 onMounted(load)
 </script>

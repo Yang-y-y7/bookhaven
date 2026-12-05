@@ -96,6 +96,10 @@ rv:
     sign-in-base: 5
     continuous-seven-bonus: 20
     continuous-thirty-bonus: 100
+    # 单章/整书权益有效期（天）：兑换发放时长，复购同目标按此值续期叠加
+    entitlement-days: 7
+    # 每日对账巡检时间（错开采集全量同步 03:30）；只检测+告警，不自动修正
+    reconcile-cron: "0 10 3 * * ?"
   upload-path: ./uploads/
 
 logging:

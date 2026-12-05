@@ -183,14 +183,15 @@ async function loadMore() {
 function startRead() {
   const first = chapters.value[0]
   if (!first) return
-  router.push(`/read/${first.id}`)
+  // 带上 bookId：阅读页据此提供「整书畅读」解锁选项
+  router.push(`/read/${first.id}?bookId=${bookId.value}`)
 }
 function continueRead() {
-  if (record.value?.chapterId) router.push(`/read/${record.value.chapterId}`)
+  if (record.value?.chapterId) router.push(`/read/${record.value.chapterId}?bookId=${bookId.value}`)
   else startRead()
 }
 function readChapter(id: string) {
-  router.push(`/read/${id}`)
+  router.push(`/read/${id}?bookId=${bookId.value}`)
 }
 function formatVisit(value: number) {
   const n = Number(value || 0)

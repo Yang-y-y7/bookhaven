@@ -54,7 +54,9 @@
               <p>{{ g.configJson || '兑换后生成示例券码' }}</p>
               <div style="display:flex;align-items:center;justify-content:space-between;">
                 <span class="price">{{ g.pointsPrice }} <small style="font-size:10px;font-weight:400;color:#a3978b;">积分</small></span>
-                <el-button size="small" round :disabled="account.balance < g.pointsPrice || g.stock <= 0" @click="exchange(g)">兑换</el-button>
+                <!-- 章节/整书券必须绑定解锁目标，个人中心没有书籍上下文，兑换必然失败——引导去书页解锁 -->
+                <el-button v-if="needsTarget(g)" size="small" round disabled>去书页解锁</el-button>
+                <el-button v-else size="small" round :loading="exchanging === g.id" :disabled="exchanging !== null || account.balance < g.pointsPrice || g.stock <= 0" @click="exchange(g)">兑换</el-button>
               </div>
             </div>
           </div>
@@ -110,6 +112,8 @@ const goods = ref<any[]>([])
 const logs = ref<any[]>([])
 const orders = ref<any[]>([])
 const tab = ref('logs')
+// 兑换进行中的商品 ID：按钮 pending 锁，确保一次确认只发一个请求
+const exchanging = ref<any>(null)
 
 const calendarCells = computed(() => {
   const month = monthData.value.month || new Date().toISOString().slice(0, 7)
@@ -152,10 +156,35 @@ async function signIn() {
   }
 }
 async function exchange(g: any) {
+  if (exchanging.value !== null) return
+  // 双保险：后端也会拒绝，这里先拦住，避免用户点了才看到报错
+  if (needsTarget(g)) {
+    ElMessage.warning('章节/整书券请在阅读页解锁，个人中心无法绑定目标')
+    return
+  }
   await ElMessageBox.confirm(`使用 ${g.pointsPrice} 积分兑换「${g.name}」？`, '兑换确认', { type: 'warning' })
-  const result = await portalApi.exchange({ goodsId: g.id })
-  ElMessageBox.alert(`兑换成功！券码：${result.couponCode}，订单号：${result.orderNo}`, '兑换成功', { type: 'success' })
-  await loadAll()
+  exchanging.value = g.id
+  try {
+    // 幂等键由前端生成：服务端据此识别重复提交并返回首次订单
+    const result = await portalApi.exchange({ goodsId: g.id, idempotencyKey: newIdempotencyKey() })
+    ElMessageBox.alert(`兑换成功！券码：${result.couponCode}，订单号：${result.orderNo}`, '兑换成功', { type: 'success' })
+    await loadAll()
+  } finally {
+    exchanging.value = null
+  }
+}
+/** 章节/整书券需要绑定解锁目标（后端按 type 含 CHAPTER/BOOK 判定），个人中心无书籍上下文。 */
+function needsTarget(g: any): boolean {
+  const type = String(g.type || '').toUpperCase()
+  return type.includes('CHAPTER') || type.includes('BOOK')
+}
+/** 优先用 crypto.randomUUID；不支持时降级为时间戳 + 随机串（仍满足列宽限制）。 */
+function newIdempotencyKey(): string {
+  const webCrypto = (globalThis as any).crypto
+  if (webCrypto && typeof webCrypto.randomUUID === 'function') {
+    return webCrypto.randomUUID()
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 onMounted(loadAll)
 </script>

@@ -54,7 +54,8 @@ async function load() {
   try { items.value = await portalApi.shelf() } finally { loading.value = false }
 }
 function continueRead(item: any) {
-  if (item.lastChapterId) router.push(`/read/${item.lastChapterId}`)
+  // 带上 bookId：付费章节才能提供「整书畅读」
+  if (item.lastChapterId) router.push(`/read/${item.lastChapterId}?bookId=${item.book.id}`)
   else router.push(`/book/${item.book.id}`)
 }
 async function remove(item: any) {
