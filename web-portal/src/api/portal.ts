@@ -15,6 +15,7 @@ export const portalApi = {
   addComment: (data: any) => http.post('/portal/comments', data) as Promise<any>,
   deleteComment: (id: string) => http.delete(`/portal/comments/${id}`) as Promise<any>,
   likeComment: (id: string) => http.post(`/portal/comments/${id}/like`) as Promise<any>,
+  unlikeComment: (id: string) => http.delete(`/portal/comments/${id}/like`) as Promise<any>,
   shelf: () => http.get('/portal/bookshelf') as Promise<any[]>,
   addShelf: (bookId: string) => http.post('/portal/bookshelf', { bookId }) as Promise<any>,
   removeShelf: (bookId: string) => http.delete(`/portal/bookshelf/${bookId}`) as Promise<any>,
@@ -34,4 +35,11 @@ export const authApi = {
   register: (data: any) => http.post('/auth/register', data) as Promise<any>,
   me: () => http.get('/auth/me') as Promise<any>,
   logout: (refreshToken?: string) => http.post('/auth/logout', { refreshToken }) as Promise<any>
+}
+
+export const notifyApi = {
+  page: (params: any) => http.get('/portal/notifications', { params }) as Promise<any>,
+  unreadCount: () => http.get('/portal/notifications/unread-count') as Promise<any>,
+  markRead: (id: string) => http.put(`/portal/notifications/${id}/read`) as Promise<any>,
+  markAllRead: () => http.put('/portal/notifications/read-all') as Promise<any>
 }

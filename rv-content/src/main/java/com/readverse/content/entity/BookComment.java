@@ -20,6 +20,8 @@ public class BookComment {
     private Long chapterId;
     /** 父评论 ID，0 为顶层评论 */
     private Long parentId;
+    /** 所属顶层评论 ID，0 为顶层评论（楼中楼归组键） */
+    private Long rootId;
     private String content;
     /** 点赞数 */
     private Integer likeCount;

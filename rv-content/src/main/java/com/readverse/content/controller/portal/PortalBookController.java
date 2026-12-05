@@ -11,7 +11,7 @@ import com.readverse.content.vo.BookCardVO;
 import com.readverse.content.vo.BookDetailVO;
 import com.readverse.content.vo.CategoryVO;
 import com.readverse.content.vo.ChapterSummaryVO;
-import com.readverse.content.vo.CommentVO;
+import com.readverse.content.vo.CommentThreadVO;
 import com.readverse.content.vo.HomeVO;
 import com.readverse.content.vo.RankItemVO;
 import com.readverse.content.vo.RatingSummaryVO;
@@ -97,11 +97,12 @@ public class PortalBookController {
         return R.ok(ratingService.summary(bookId));
     }
 
-    /** 书评分页：仅正常状态且未软删的评论。 */
+    /** 书评线程分页：顶层分页 + 楼内回复全量（楼中楼），支持可选章节维度过滤。 */
     @GetMapping("/comments")
-    public R<PageResult<CommentVO>> comments(@RequestParam Long bookId,
-                                             @RequestParam(defaultValue = "1") long current,
-                                             @RequestParam(defaultValue = "10") long size) {
-        return R.ok(commentService.page(bookId, current, size));
+    public R<PageResult<CommentThreadVO>> comments(@RequestParam Long bookId,
+                                                   @RequestParam(required = false) Long chapterId,
+                                                   @RequestParam(defaultValue = "1") long current,
+                                                   @RequestParam(defaultValue = "10") long size) {
+        return R.ok(commentService.pageThreads(bookId, chapterId, current, size));
     }
 }

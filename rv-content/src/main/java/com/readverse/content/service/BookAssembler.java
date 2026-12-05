@@ -1,12 +1,15 @@
 package com.readverse.content.service;
 
+import com.readverse.content.entity.BookComment;
 import com.readverse.content.entity.ContentAuthor;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.entity.ContentCategory;
+import com.readverse.content.mapper.BookCommentMapper;
 import com.readverse.content.mapper.ContentAuthorMapper;
 import com.readverse.content.mapper.ContentCategoryMapper;
 import com.readverse.content.vo.BookCardVO;
 import com.readverse.content.vo.BookDetailVO;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +22,7 @@ public class BookAssembler {
 
     private final ContentAuthorMapper authorMapper;
     private final ContentCategoryMapper categoryMapper;
+    private final BookCommentMapper commentMapper;
 
     /** 书籍列表卡片组装：联查作者/分类名并做兜底，供书库、书架、榜单复用。 */
     public BookCardVO toCard(ContentBook book) {
@@ -36,19 +40,25 @@ public class BookAssembler {
                 book.getLastChapterTitle(), book.getUpdateTime());
     }
 
-    /** 书籍详情 VO 组装：比卡片多 ID 字段与发布时间，详情页/缓存回源共用。 */
+    /** 书籍详情 VO 组装：比卡片多 ID 字段与发布时间，详情页/缓存回源共用；附带可见评论数。 */
     public BookDetailVO toDetail(ContentBook book) {
         if (book == null) {
             return null;
         }
         ContentAuthor author = authorMapper.selectById(book.getAuthorId());
         ContentCategory category = categoryMapper.selectById(book.getCategoryId());
+        // 可见评论数（正常状态且未软删）：评论写操作后由 evictDetail 失效详情缓存保持新鲜
+        Long commentCount = commentMapper.selectCount(Wrappers.<BookComment>lambdaQuery()
+                .eq(BookComment::getBookId, book.getId())
+                .eq(BookComment::getStatus, 1)
+                .eq(BookComment::getDeleted, 0));
         return new BookDetailVO(book.getId(), book.getTitle(), book.getSubtitle(),
                 // 详情多带 authorId/categoryId，前端跳转"该作者其他作品"用
                 book.getAuthorId(), author == null ? "未知作者" : author.getName(),
                 book.getCategoryId(), category == null ? "未分类" : category.getName(),
                 book.getCoverUrl(), book.getIntro(), book.getStatus(), book.getScore(),
                 book.getRatingCount(), book.getVisitCount(), book.getWordCount(), book.getChapterCount(),
-                book.getIsVip(), book.getPublishTime(), book.getLastChapterTitle(), book.getUpdateTime());
+                book.getIsVip(), book.getPublishTime(), book.getLastChapterTitle(), book.getUpdateTime(),
+                commentCount == null ? 0 : commentCount.intValue());
     }
 }

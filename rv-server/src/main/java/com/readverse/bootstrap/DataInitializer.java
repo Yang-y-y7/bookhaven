@@ -1,6 +1,9 @@
 package com.readverse.bootstrap;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.readverse.content.constant.AuthorStatus;
+import com.readverse.content.constant.BookStatus;
+import com.readverse.content.constant.ChapterStatus;
 import com.readverse.content.entity.BookComment;
 import com.readverse.content.entity.BookRating;
 import com.readverse.content.entity.ContentAuthor;
@@ -41,6 +44,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -78,6 +82,7 @@ public class DataInitializer implements ApplicationRunner {
     private final AuthorService authorService;
     private final BookService bookService;
     private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
 
     private static final String[] AUTHORS = {"林观澜", "沈照", "苏晚", "陆青禾", "顾行舟", "程野", "白砚", "许星野", "周迟", "温言"};
     private static final String[] BOOK_TITLES = {
@@ -95,6 +100,8 @@ public class DataInitializer implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        // 权限幂等补丁必须先于"已有种子即跳过"判断：老库也要补齐新增权限
+        ensureAuditPermissions();
         if (roleMapper.selectCount(null) > 0) {
             log.info("Demo data already present, skip seeding");
             return;
@@ -169,7 +176,6 @@ public class DataInitializer implements ApplicationRunner {
         button(ids, books, "content:book:edit", "编辑书籍", 3);
         button(ids, books, "content:book:delete", "删除书籍", 4);
         button(ids, books, "content:book:publish", "上下架", 5);
-        button(ids, books, "content:book:audit", "审核书籍", 6);
         button(ids, chapters, "content:chapter:list", "章节查询", 1);
         button(ids, chapters, "content:chapter:add", "新增章节", 2);
         button(ids, chapters, "content:chapter:edit", "编辑章节", 3);
@@ -249,6 +255,88 @@ public class DataInitializer implements ApplicationRunner {
         }
     }
 
+    /** 审核链路权限幂等补丁：老库跳过全量种子后，缺失的权限与角色绑定在此补齐（含两级 MENU 菜单）。 */
+    private void ensureAuditPermissions() {
+        Long contentMenu = permissionIdByCode("menu:content");
+        if (contentMenu == null) {
+            log.warn("ensureAuditPermissions: menu:content 不存在，跳过权限补丁（库早于菜单种子）");
+            return;
+        }
+        Long commentsMenu = ensureMenu(contentMenu, "menu:content:comments", "评论管理",
+                "/content/comments", "content/comments/index", "ChatDotRound", 5);
+        Long sensitiveMenu = ensureMenu(contentMenu, "menu:content:sensitive-words", "敏感词库",
+                "/content/sensitive-words", "content/sensitive-words/index", "Lock", 6);
+        Long chaptersMenu = permissionIdByCode("menu:content:chapters");
+        if (chaptersMenu != null) {
+            ensureButton(chaptersMenu, "content:chapter:review", "复核章节", 6);
+        } else {
+            log.warn("ensureAuditPermissions: menu:content:chapters 不存在，跳过章节复核权限补丁");
+        }
+        if (commentsMenu != null) {
+            ensureButton(commentsMenu, "content:comment:list", "评论查询", 1);
+            ensureButton(commentsMenu, "content:comment:hide", "评论隐藏恢复", 2);
+            ensureButton(commentsMenu, "content:comment:delete", "评论删除", 3);
+        }
+        if (sensitiveMenu != null) {
+            ensureButton(sensitiveMenu, "content:sensitive:list", "敏感词查询", 1);
+            ensureButton(sensitiveMenu, "content:sensitive:add", "敏感词新增导入", 2);
+            ensureButton(sensitiveMenu, "content:sensitive:edit", "敏感词启停修改", 3);
+            ensureButton(sensitiveMenu, "content:sensitive:delete", "敏感词删除", 4);
+        }
+    }
+
+    /** 按编码查权限节点 ID，不存在返回 null。 */
+    private Long permissionIdByCode(String code) {
+        SysPermission permission = permissionMapper.selectOne(Wrappers.<SysPermission>lambdaQuery()
+                .eq(SysPermission::getCode, code)
+                .last("limit 1"));
+        return permission == null ? null : permission.getId();
+    }
+
+    /** 幂等创建 MENU 节点（存在则只补角色绑定），返回节点 ID。 */
+    private Long ensureMenu(Long parentId, String code, String name, String path, String component, String icon, int sort) {
+        Long existing = permissionIdByCode(code);
+        if (existing != null) {
+            bindRolesForPermission(existing);
+            return existing;
+        }
+        Long id = perm(parentId, code, name, "MENU", path, component, icon, sort, true);
+        bindRolesForPermission(id);
+        return id;
+    }
+
+    /** 幂等创建 BUTTON 权限点（存在则只补角色绑定）。 */
+    private void ensureButton(Long parentId, String code, String name, int sort) {
+        Long existing = permissionIdByCode(code);
+        if (existing != null) {
+            bindRolesForPermission(existing);
+            return;
+        }
+        Long id = perm(parentId, code, name, "BUTTON", null, null, null, sort, false);
+        bindRolesForPermission(id);
+    }
+
+    /** 幂等绑定 ADMIN 与 OPERATOR 角色（绑定关系已存在则跳过）。 */
+    private void bindRolesForPermission(Long permissionId) {
+        for (String roleCode : List.of("ADMIN", "OPERATOR")) {
+            SysRole role = roleMapper.selectOne(Wrappers.<SysRole>lambdaQuery()
+                    .eq(SysRole::getCode, roleCode)
+                    .last("limit 1"));
+            if (role == null) {
+                continue;
+            }
+            Long count = rolePermissionMapper.selectCount(Wrappers.<SysRolePermission>lambdaQuery()
+                    .eq(SysRolePermission::getRoleId, role.getId())
+                    .eq(SysRolePermission::getPermissionId, permissionId));
+            if (count == null || count == 0) {
+                SysRolePermission relation = new SysRolePermission();
+                relation.setRoleId(role.getId());
+                relation.setPermissionId(permissionId);
+                rolePermissionMapper.insert(relation);
+            }
+        }
+    }
+
     private Map<String, Long> seedUsers(Map<String, Long> roles) {
         Map<String, Long> users = new HashMap<>();
         users.put("admin", createUser("admin", "Admin@123", "阅界管理员", roles.get("ADMIN")));
@@ -309,7 +397,7 @@ public class DataInitializer implements ApplicationRunner {
             ContentAuthor author = new ContentAuthor();
             author.setName(name);
             author.setIntro("ReadVerse 签约示例作者，" + name + " 的作品以细腻的叙事见长。");
-            author.setStatus("APPROVED");
+            author.setStatus(AuthorStatus.APPROVED);
             author.setBookCount(0);
             author.setDeleted(0);
             authorMapper.insert(author);
@@ -321,12 +409,12 @@ public class DataInitializer implements ApplicationRunner {
         for (int i = 0; i < BOOK_TITLES.length; i++) {
             ContentBook book = new ContentBook();
             book.setTitle(BOOK_TITLES[i]);
-            book.setSubtitle("ReadVerse 示例书库 · 第 " + (i + 1) + " 本");
+            book.setSubtitle("BookHaven 示例书库 · 第 " + (i + 1) + " 本");
             book.setAuthorId(authorIds.get(i % authorIds.size()));
             book.setCategoryId(categories.get(categoryCodes.get(i % categoryCodes.size())));
             book.setCoverUrl("/api/portal/books/0/cover");
             book.setIntro("《" + BOOK_TITLES[i] + "》是 ReadVerse 内置示例书籍，用于展示首页、搜索、阅读器、书架、评分与排行榜。");
-            book.setStatus("ON_SHELF");
+            book.setStatus(BookStatus.ON_SHELF);
             book.setScore(BigDecimal.valueOf(4.0 + (i % 10) / 10.0));
             book.setRatingCount(8 + i * 2);
             book.setVisitCount((long) (1200 - i * 23));
@@ -350,7 +438,7 @@ public class DataInitializer implements ApplicationRunner {
                 chapter.setContent(chapterContent(BOOK_TITLES[i], c));
                 chapter.setWordCount(chapter.getContent().replaceAll("\\s", "").length());
                 chapter.setIsVip(false);
-                chapter.setStatus("PUBLISHED");
+                chapter.setStatus(ChapterStatus.PUBLISHED);
                 chapter.setPublishTime(LocalDateTime.now().minusDays(i % 7).plusMinutes(c));
                 chapter.setDeleted(0);
                 chapterMapper.insert(chapter);
@@ -367,16 +455,44 @@ public class DataInitializer implements ApplicationRunner {
                 rating.setBookId(book.getId());
                 rating.setScore(5);
                 ratingMapper.insert(rating);
+                BookComment firstComment = null;
                 for (int c = 1; c <= 2; c++) {
                     BookComment comment = new BookComment();
                     comment.setUserId(users.get("reader"));
                     comment.setBookId(book.getId());
                     comment.setParentId(0L);
+                    comment.setRootId(0L);
                     comment.setContent(c == 1 ? "开篇很有画面感，已加入书架。" : "读到第三章，节奏越来越稳。");
                     comment.setLikeCount(c * 3);
                     comment.setStatus(1);
                     comment.setDeleted(0);
                     commentMapper.insert(comment);
+                    if (c == 1) {
+                        firstComment = comment;
+                    }
+                }
+                if (i == 0 && firstComment != null) {
+                    // 楼中楼演示样例：顶层评论下两条回复，其中一条为"回复的回复"（root_id 均指向顶层）
+                    BookComment reply1 = new BookComment();
+                    reply1.setUserId(users.get("reader"));
+                    reply1.setBookId(book.getId());
+                    reply1.setParentId(firstComment.getId());
+                    reply1.setRootId(firstComment.getId());
+                    reply1.setContent("同感，作者的笔触很有镜头感。");
+                    reply1.setLikeCount(1);
+                    reply1.setStatus(1);
+                    reply1.setDeleted(0);
+                    commentMapper.insert(reply1);
+                    BookComment reply2 = new BookComment();
+                    reply2.setUserId(users.get("reader"));
+                    reply2.setBookId(book.getId());
+                    reply2.setParentId(reply1.getId());
+                    reply2.setRootId(firstComment.getId());
+                    reply2.setContent("楼里两位说出了我的心声。");
+                    reply2.setLikeCount(0);
+                    reply2.setStatus(1);
+                    reply2.setDeleted(0);
+                    commentMapper.insert(reply2);
                 }
             }
         }

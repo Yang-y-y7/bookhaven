@@ -25,5 +25,6 @@ public record BookDetailVO(
         Boolean isVip,
         LocalDateTime publishTime,
         String lastChapterTitle,
-        LocalDateTime updateTime) {
+        LocalDateTime updateTime,
+        Integer commentCount) {
 }

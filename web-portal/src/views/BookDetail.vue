@@ -63,26 +63,52 @@
 
       <section class="section">
         <div class="section-head">
-          <div><h2>读者评论</h2><p>共 {{ commentTotal }} 条</p></div>
+          <div><h2>读者评论</h2><p>共 {{ book.commentCount ?? commentTotal }} 条 · 支持楼中楼回复</p></div>
         </div>
         <div class="comment-box">
-          <div style="display:flex;gap:12px;margin-bottom:18px;">
-            <el-input v-model="commentText" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="写下你的阅读感受…" />
-            <el-button type="primary" style="align-self:flex-end;" @click="submitComment">发表</el-button>
+          <div style="display:flex;gap:12px;margin-bottom:6px;">
+            <el-input v-model="commentText" type="textarea" :rows="3" maxlength="1000" show-word-limit
+              :placeholder="replyTarget ? `回复 @${replyTarget.nickname}：` : '写下你的阅读感受…'" />
+            <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-end;">
+              <el-button v-if="replyTarget" text size="small" @click="clearReplyTarget">取消回复</el-button>
+              <el-button type="primary" @click="submitComment">发表</el-button>
+            </div>
           </div>
-          <div v-for="c in comments" :key="c.id" class="comment-item">
+          <div v-for="t in threads" :key="t.id" class="comment-item">
             <div class="comment-head">
-              <el-avatar :size="28" :src="c.avatar">{{ (c.nickname || '书')[0] }}</el-avatar>
-              <strong>{{ c.nickname }}</strong>
-              <span>{{ c.createTime }}</span>
+              <el-avatar :size="28" :src="t.avatar">{{ (t.nickname || '书')[0] }}</el-avatar>
+              <strong>{{ t.nickname }}</strong>
+              <span>{{ t.createTime }}</span>
             </div>
-            <p class="comment-content">{{ c.content }}</p>
+            <p class="comment-content">{{ t.content }}</p>
             <div class="comment-actions">
-              <button @click="like(c)">♡ {{ c.likeCount }}</button>
-              <button v-if="canDelete(c)" @click="removeComment(c)">删除</button>
+              <button @click="like(t)">♡ {{ t.likeCount }}</button>
+              <button @click="startReply(t)">回复</button>
+              <button v-if="canDelete(t)" @click="removeComment(t)">删除</button>
+            </div>
+            <!-- 楼中楼：回复按时间正序，回复的回复带"回复 @某人"标记 -->
+            <div v-if="t.replies?.length" class="reply-list">
+              <div v-for="r in t.replies" :key="r.id" class="reply-item">
+                <div class="comment-head">
+                  <el-avatar :size="22" :src="r.avatar">{{ (r.nickname || '书')[0] }}</el-avatar>
+                  <strong>{{ r.nickname }}</strong>
+                  <span v-if="r.replyToNickname" class="cell-sub" style="color:#9a5b3d;">回复 @{{ r.replyToNickname }}</span>
+                  <span>{{ r.createTime }}</span>
+                </div>
+                <p class="comment-content" style="font-size:13px;">{{ r.content }}</p>
+                <div class="comment-actions">
+                  <button @click="like(r)">♡ {{ r.likeCount }}</button>
+                  <button @click="startReply(r, t)">回复</button>
+                  <button v-if="canDelete(r)" @click="removeReply(t, r)">删除</button>
+                </div>
+              </div>
             </div>
           </div>
-          <div v-if="comments.length === 0" class="empty-state" style="padding:30px 0;">还没有评论，来写第一条吧</div>
+          <div v-if="threads.length === 0" class="empty-state" style="padding:30px 0;">还没有评论，来写第一条吧</div>
+          <div v-if="threads.length" style="text-align:center;">
+            <el-button v-if="commentPage.current < commentPage.pages" text type="primary" @click="loadMore">加载更多评论</el-button>
+            <span v-else class="cell-sub">没有更多了</span>
+          </div>
         </div>
       </section>
     </template>
@@ -109,9 +135,10 @@ const router = useRouter()
 const store = useUserStore()
 const book = ref<any>(null)
 const chapters = ref<any[]>([])
-const comments = ref<any[]>([])
-const commentTotal = ref(0)
+const threads = ref<any[]>([])
+const commentPage = ref<any>({ current: 1, pages: 1 })
 const commentText = ref('')
+const replyTarget = ref<any>(null)
 const myScore = ref(0)
 const record = ref<any>(null)
 const inShelf = ref(false)
@@ -124,17 +151,17 @@ const canDelete = (c: any) => store.user?.id === c.userId || store.user?.roles?.
 async function load() {
   loading.value = true
   try {
-    const [detail, chapterList, rating, commentPage] = await Promise.all([
+    const [detail, chapterList, rating, commentPageResult] = await Promise.all([
       portalApi.bookDetail(bookId.value),
       portalApi.chapters(bookId.value),
       portalApi.rating(bookId.value),
-      portalApi.comments(bookId.value, { current: 1, size: 20 })
+      portalApi.comments(bookId.value, { current: 1, size: 10 })
     ])
     book.value = detail
     chapters.value = chapterList || []
     myScore.value = rating.myScore || 0
-    comments.value = commentPage.records || []
-    commentTotal.value = commentPage.total || 0
+    threads.value = commentPageResult.records || []
+    commentPage.value = { current: 1, pages: Math.ceil((commentPageResult.total || 0) / 10) }
     if (store.isLoggedIn) {
       record.value = await portalApi.readRecord(bookId.value).catch(() => null)
       const shelf: any[] = await portalApi.shelf().catch(() => [])
@@ -145,6 +172,13 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+async function loadMore() {
+  const next = commentPage.value.current + 1
+  const page: any = await portalApi.comments(bookId.value, { current: next, size: 10 })
+  // 顶层追加：楼内回复已随各自顶层全量返回
+  threads.value = threads.value.concat(page.records || [])
+  commentPage.value = { current: next, pages: Math.ceil((page.total || 0) / 10) }
 }
 function startRead() {
   const first = chapters.value[0]
@@ -197,30 +231,62 @@ async function submitRating() {
     // interceptor handles
   }
 }
+function startReply(target: any, thread?: any) {
+  if (!requireLogin()) return
+  // 回复定位：回复顶层=parentId 顶层 id；楼内互回=parentId 该回复 id（后端归组 root_id）
+  replyTarget.value = { id: target.id, nickname: target.nickname, rootThread: thread || target }
+}
+function clearReplyTarget() {
+  replyTarget.value = null
+}
 async function submitComment() {
   if (!requireLogin()) return
   if (!commentText.value.trim()) {
     ElMessage.warning('先写点什么吧')
     return
   }
-  await portalApi.addComment({ bookId: bookId.value, content: commentText.value })
+  const payload: any = { bookId: bookId.value, content: commentText.value }
+  if (replyTarget.value) {
+    payload.parentId = replyTarget.value.id
+  }
+  await portalApi.addComment(payload)
   commentText.value = ''
-  const page: any = await portalApi.comments(bookId.value, { current: 1, size: 20 })
-  comments.value = page.records || []
-  commentTotal.value = page.total || 0
+  clearReplyTarget()
+  await load()
   ElMessage.success('评论已发表')
 }
 async function like(c: any) {
   await portalApi.likeComment(c.id)
   c.likeCount = (c.likeCount || 0) + 1
 }
-async function removeComment(c: any) {
-  await portalApi.deleteComment(c.id)
-  comments.value = comments.value.filter((item) => item.id !== c.id)
-  commentTotal.value = Math.max(0, commentTotal.value - 1)
+async function removeComment(t: any) {
+  await portalApi.deleteComment(t.id)
+  // 顶层级联软删：楼内回复随顶层一起消失
+  threads.value = threads.value.filter((item) => item.id !== t.id)
+  ElMessage.success('已删除')
+}
+async function removeReply(t: any, r: any) {
+  await portalApi.deleteComment(r.id)
+  t.replies = (t.replies || []).filter((item: any) => item.id !== r.id)
+  t.replyCount = Math.max(0, (t.replyCount || 1) - 1)
   ElMessage.success('已删除')
 }
 
 watch(() => route.params.id, load)
 onMounted(load)
 </script>
+
+<style scoped>
+.reply-list {
+  margin-top: 10px;
+  padding-left: 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reply-item {
+  padding: 8px 12px;
+  background: #faf6f2;
+  border-radius: 8px;
+}
+</style>
