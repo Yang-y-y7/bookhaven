@@ -98,6 +98,22 @@ async function shot(name) {
   await page.screenshot({ path: path.join(OUT, `${name}.png`) })
 }
 
+/**
+ * 打开章节管理并选中目标书籍。
+ * 「书评版」改版后该页按书籍维度展示（默认不列全库章节），必须先在书籍下拉里远程检索并选中，
+ * 章节行才会出现；早前版本直接 goto 即可见行的假设已不成立。
+ */
+async function openBookChapters(bookTitle) {
+  await page.goto(`${ADMIN}/content/chapters`, { waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(1500)
+  const bookSelect = page.locator('.filter-bar .el-select').first()
+  await bookSelect.click()
+  await bookSelect.locator('input').fill(bookTitle)
+  await page.waitForTimeout(1500)
+  await page.locator('.el-select-dropdown__item').filter({ hasText: bookTitle }).first().click()
+  await page.waitForTimeout(1200)
+}
+
 /** 轮询直到条件成立，返回是否成立（避免用固定 sleep 等异步结果）。 */
 async function until(fn, timeout = 10000, interval = 250) {
   const deadline = Date.now() + timeout
@@ -171,8 +187,7 @@ try {
     }
   }
 
-  await page.goto(`${ADMIN}/content/chapters`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(1500)
+  await openBookChapters(state.book.title)
   const vipRow = page.locator('.el-table__row').filter({ hasText: state.chapter.title }).first()
   await vipRow.waitFor({ timeout: 10000 })
   await vipRow.getByText('编辑', { exact: true }).click()
@@ -221,6 +236,8 @@ try {
   const bookUnlockBtn = page.getByRole('button', { name: new RegExp(`整书畅读 · ${BOOK_GOODS_PRICE}`) })
   check('登录后付费墙展示两个解锁商品', (await chapterUnlockBtn.isVisible().catch(() => false))
     && (await bookUnlockBtn.isVisible().catch(() => false)))
+  // 等登录成功提示条（ElMessage，约 3s）消失再截，截图里不留 toast
+  await page.waitForTimeout(3200)
   await shot('portal-paywall-logged')
 
   const acct0 = await api(state.readerToken, '/api/portal/points/account')
@@ -339,6 +356,8 @@ try {
     check('渲染的是目标章节', h1.includes(state.chapter.title), `h1=${h1}`)
     check('正文段落非空', (await page.locator('.reader-content p').count()) > 0)
   }
+  // 等「解锁成功」提示条消失再截，正文纸面上不留浮层
+  await page.waitForTimeout(3200)
   await shot('portal-reader-unlocked')
 
   const acct1 = await api(state.readerToken, '/api/portal/points/account')
@@ -386,8 +405,7 @@ try {
   await shot('admin-points-reconcile')
 
   // ---------------- Phase 10：还原演示数据（VIP 关闭） ----------------
-  await page.goto(`${ADMIN}/content/chapters`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(1500)
+  await openBookChapters(state.book.title)
   const restoreRow = page.locator('.el-table__row').filter({ hasText: state.chapter.title }).first()
   await restoreRow.waitFor({ timeout: 10000 })
   await restoreRow.getByText('编辑', { exact: true }).click()

@@ -41,7 +41,8 @@ try {
   await inputs.nth(1).fill('Admin@123')
   await page.locator('.login-btn').click()
   await page.waitForURL('**/dashboard', { timeout: 15000 })
-  await page.waitForTimeout(1800)
+  // 等登录成功提示条（ElMessage，约 3s）自动消失后再截，避免截图里挂着「欢迎回来」气泡
+  await page.waitForTimeout(3800)
   await page.getByText('数据看板', { exact: false }).first().waitFor({ timeout: 10000 })
   await shot('admin-dashboard')
 
