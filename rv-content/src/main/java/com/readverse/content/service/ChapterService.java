@@ -181,10 +181,14 @@ public class ChapterService {
         return bookEntitlement != null && bookEntitlement > 0;
     }
 
-    /** 管理端：按书籍列出章节（含未发布/待复核）。 */
-    public List<ContentChapter> adminList(Long bookId) {
+    /**
+     * 管理端：按书籍列出章节（含未发布/待复核）；status 可选过滤（如 PENDING_REVIEW 待复核），
+     * 缺省（空串/null）不过滤，保持原单书管理行为不变。
+     */
+    public List<ContentChapter> adminList(Long bookId, String status) {
         return chapterMapper.selectList(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(bookId != null, ContentChapter::getBookId, bookId)
+                .eq(StringUtils.hasText(status), ContentChapter::getStatus, status)
                 .orderByAsc(ContentChapter::getChapterNo));
     }
 
@@ -399,7 +403,7 @@ public class ChapterService {
 
     /** 门户目录：已发布章节摘要列表。 */
     public List<ChapterSummaryVO> summaries(Long bookId) {
-        return adminList(bookId).stream()
+        return adminList(bookId, null).stream()
                 .map(c -> new ChapterSummaryVO(c.getId(), c.getChapterNo(), c.getTitle(), c.getIsVip(),
                         c.getWordCount(), c.getPublishTime()))
                 .toList();

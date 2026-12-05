@@ -232,7 +232,10 @@ public class CommentService {
         }
     }
 
-    /** 管理端评论分页：bookId/status/keyword 过滤，附用户昵称。 */
+    /**
+     * 管理端评论分页：bookId/status/keyword 过滤，附用户昵称与所属书名。
+     * 书名批量映射：一页评论只查一次书表（selectBatchIds，无 @TableLogic 故含软删书，治理侧仍需看到书名），避免 N+1。
+     */
     public PageResult<CommentAdminVO> adminPage(Long bookId, Integer status, String keyword, long current, long size) {
         Page<BookComment> page = new Page<>(Math.max(1, current), Math.min(100, Math.max(1, size)));
         IPage<BookComment> result = commentMapper.selectPage(page, Wrappers.<BookComment>lambdaQuery()
@@ -244,11 +247,17 @@ public class CommentService {
         Map<Long, SysUser> users = userIds.isEmpty() ? Map.of()
                 : userMapper.selectBatchIds(userIds).stream()
                         .collect(Collectors.toMap(SysUser::getId, Function.identity()));
+        // 批量取书名：id → title；toMap 不接受 null value，标题为空的书兜底为空串
+        Set<Long> bookIds = result.getRecords().stream().map(BookComment::getBookId).collect(Collectors.toSet());
+        Map<Long, String> bookTitles = bookIds.isEmpty() ? Map.of()
+                : bookMapper.selectBatchIds(bookIds).stream()
+                        .collect(Collectors.toMap(ContentBook::getId, b -> b.getTitle() == null ? "" : b.getTitle()));
         List<CommentAdminVO> records = result.getRecords().stream()
                 .map(comment -> new CommentAdminVO(comment.getId(), comment.getUserId(),
                         nickname(comment.getUserId(), users), comment.getBookId(),
                         comment.getContent(), comment.getLikeCount(), comment.getStatus(),
-                        comment.getDeleted(), comment.getCreateTime()))
+                        comment.getDeleted(), comment.getCreateTime(),
+                        bookTitles.getOrDefault(comment.getBookId(), "")))
                 .toList();
         return PageResult.of(records, result.getTotal(), result.getCurrent(), result.getSize());
     }

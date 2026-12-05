@@ -28,13 +28,14 @@ public class BookCoverController {
     private final ContentBookMapper bookMapper;
     private final ContentAuthorMapper authorMapper;
 
+    /** 暖纸书房色板：墨纸/烟赭/苔绿/陈棕/黛蓝/绛红——均为低饱和书房色，无紫蓝 AI 俗套。 */
     private static final String[][] PALETTES = {
-            {"#223047", "#5b728a", "#f1dcc6"},
-            {"#3f2b2b", "#8d5b4c", "#f4e2d2"},
-            {"#233b34", "#587c6b", "#efe7d2"},
-            {"#3a2e4a", "#74608d", "#f1e4d8"},
-            {"#4b3425", "#9a6b4a", "#f8ead9"},
-            {"#2c3540", "#65798c", "#e8ddcf"}
+            {"#2e2a26", "#57514a", "#f1e4d4"},
+            {"#7d4630", "#b5795c", "#f8ead9"},
+            {"#233b34", "#587c6b", "#eaf0e2"},
+            {"#4a3423", "#8a6a48", "#f6ecd9"},
+            {"#31404d", "#6a8194", "#e9eef2"},
+            {"#5c3a3a", "#9c6b62", "#f4e6de"}
     };
 
     /** 动态封面输出：确定性 SVG 生成，同一本书永远拿到同一张封面。 */
@@ -46,7 +47,7 @@ public class BookCoverController {
             return ResponseEntity.notFound().build();
         }
         ContentAuthor author = authorMapper.selectById(book.getAuthorId());
-        String svg = svg(book, author == null ? "BookHaven" : author.getName());
+        String svg = svg(book, author == null ? "佚名" : author.getName());
         return ResponseEntity.ok()
                 .contentType(new MediaType("image", "svg+xml", StandardCharsets.UTF_8))
                 // 7 天强缓存：封面内容不变（确定性生成），CDN/浏览器可放心缓存
@@ -54,10 +55,16 @@ public class BookCoverController {
                 .body(svg);
     }
 
-    /** SVG 组装：按书籍 ID 从色板取色（取模保证确定性），标题转义后分行排版。 */
+    /**
+     * SVG 组装：暖纸书房封面构图——书脊 + 半调网点 + 细框 + 宋体书名 + 「书港」朱印。
+     * 按书籍 ID 从色板取色（取模保证确定性），标题转义后分行排版。
+     */
     private String svg(ContentBook book, String author) {
         // floorMod 取模选色板：ID 相同必选同一套色，重复请求结果一致
         String[] palette = PALETTES[(int) Math.floorMod(book.getId(), PALETTES.length)];
+        String dark = palette[0];
+        String mid = palette[1];
+        String paper = palette[2];
         String title = escape(book.getTitle());
         String authorText = escape(author);
         String[] lines = splitTitle(title);
@@ -66,24 +73,37 @@ public class BookCoverController {
         return """
                 <svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420">
                   <defs>
-                    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0" stop-color="%s"/>
                       <stop offset="1" stop-color="%s"/>
                     </linearGradient>
+                    <linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0" stop-color="#ffffff"/>
+                      <stop offset="1" stop-color="#000000"/>
+                    </linearGradient>
+                    <mask id="dotmask"><rect x="140" y="0" width="160" height="230" fill="url(#fade)"/></mask>
+                    <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse">
+                      <circle cx="2" cy="2" r="1.2" fill="%s" opacity="0.3"/>
+                    </pattern>
                   </defs>
-                  <rect width="300" height="420" fill="url(#g)"/>
-                  <circle cx="252" cy="58" r="86" fill="#ffffff" opacity="0.07"/>
-                  <circle cx="34" cy="382" r="120" fill="#000000" opacity="0.12"/>
-                  <rect x="20" y="20" width="260" height="380" fill="none" stroke="#ffffff" stroke-opacity="0.26"/>
-                  <text x="30" y="62" fill="%s" opacity="0.72" font-size="11" letter-spacing="4" font-family="Inter, sans-serif">BOOKHAVEN</text>
-                  <line x1="30" y1="78" x2="88" y2="78" stroke="%s" stroke-opacity="0.7" stroke-width="2"/>
-                  <text x="30" y="150" fill="%s" font-size="29" font-family="Songti SC, SimSun, serif">%s</text>
-                  <text x="30" y="190" fill="%s" font-size="29" font-family="Songti SC, SimSun, serif">%s</text>
-                  <text x="30" y="300" fill="%s" opacity="0.82" font-size="13" font-family="Songti SC, SimSun, serif">%s 著</text>
-                  <text x="30" y="360" fill="%s" opacity="0.6" font-size="10" letter-spacing="2" font-family="Inter, sans-serif">BOOKHAVEN · 书港</text>
+                  <rect width="300" height="420" fill="url(#bg)"/>
+                  <rect x="140" y="0" width="160" height="230" fill="url(#dots)" mask="url(#dotmask)"/>
+                  <rect x="0" y="0" width="10" height="420" fill="#000000" opacity="0.22"/>
+                  <rect x="10" y="0" width="2" height="420" fill="#ffffff" opacity="0.1"/>
+                  <rect x="22" y="22" width="256" height="376" fill="none" stroke="%s" stroke-opacity="0.3"/>
+                  <text x="40" y="52" fill="%s" opacity="0.66" font-size="10" letter-spacing="3" font-family="Songti SC, SimSun, serif">书港文库</text>
+                  <line x1="40" y1="66" x2="120" y2="66" stroke="%s" stroke-opacity="0.75" stroke-width="2"/>
+                  <text x="40" y="150" fill="%s" font-size="30" font-family="Songti SC, SimSun, serif">%s</text>
+                  <text x="40" y="192" fill="%s" font-size="30" font-family="Songti SC, SimSun, serif">%s</text>
+                  <text x="40" y="316" fill="%s" opacity="0.85" font-size="13" font-family="Songti SC, SimSun, serif">%s 著</text>
+                  <g>
+                    <rect x="234" y="344" width="36" height="36" rx="3" fill="#a44a35"/>
+                    <text x="252" y="360" text-anchor="middle" fill="#f6ebe4" font-size="12" font-family="Songti SC, SimSun, serif">书</text>
+                    <text x="252" y="375" text-anchor="middle" fill="#f6ebe4" font-size="12" font-family="Songti SC, SimSun, serif">港</text>
+                  </g>
                 </svg>
-                """.formatted(palette[0], palette[1], palette[2], palette[2], palette[2], line1,
-                palette[2], line2, palette[2], authorText, palette[2]);
+                """.formatted(dark, mid, paper, paper, paper, paper, paper, line1,
+                paper, line2, paper, authorText);
     }
 
     /** 标题拆两行：单行最多 7 字，超长截到 14 字，避免溢出画布。 */

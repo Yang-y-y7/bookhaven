@@ -30,11 +30,12 @@ public class AdminChapterController {
 
     private final ChapterService chapterService;
 
-    /** 章节列表：可按书籍过滤，含未发布章节（管理端视角）。 */
+    /** 章节列表：可按书籍与状态过滤（status 如 PENDING_REVIEW，缺省不过滤），含未发布章节（管理端视角）。 */
     @GetMapping
     @PreAuthorize("hasAuthority('content:chapter:list')")
-    public R<List<ContentChapter>> list(@RequestParam(required = false) Long bookId) {
-        return R.ok(chapterService.adminList(bookId));
+    public R<List<ContentChapter>> list(@RequestParam(required = false) Long bookId,
+                                        @RequestParam(required = false) String status) {
+        return R.ok(chapterService.adminList(bookId, status));
     }
 
     /** 章节详情（含正文），直接读库不走读者侧缓存链路。 */
