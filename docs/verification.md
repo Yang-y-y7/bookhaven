@@ -117,9 +117,9 @@ Tests run: 29, Failures: 0, Errors: 0, Skipped: 0
 
 | 链路 | 验证 |
 |---|---|
-| 书籍审核通过 → 管理员通知 | 审核后 `unread-count` 从 0 变为 1，通知标题“书籍审核结果” |
+| 书籍审核通过 → 管理员通知 | 已随书籍审核链路取消（2026-12）；现行链路见 §10 |
 | 章节阅读 → 日统计 | `stat_daily_book` 新增当日记录，`read_count=1`；`stat_daily_platform.read_count=1` |
-| 事件总线 | `rv.mq.enabled=false` 时 `ApplicationEventPublisher`；置 true 后使用 RabbitMQ 监听器 |
+| 事件总线 | `FallbackEventPublisher`：优先投递 RabbitMQ，`AmqpException` 时降级 `ApplicationEventPublisher`（30s 冷却后探测恢复），无模式开关 |
 
 ## 8. 前端 E2E
 

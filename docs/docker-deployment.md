@@ -182,14 +182,13 @@ docker compose -f deploy/docker-compose.yml logs -f mysql
 
 ## 9. 可选 RabbitMQ
 
-默认 `RV_MQ_ENABLED=false`，使用本地事件总线，不需要 RabbitMQ。启用真实 broker：
+不需要任何开关：后端优先投递 RabbitMQ，Broker 不可用时自动降级本地事件总线（30s 冷却后探测恢复）。启用真实 broker：
 
 ```powershell
 # 1. 启动 mq profile
 docker compose -f deploy/docker-compose.yml --profile mq up -d rabbitmq
 
-# 2. deploy\.env 增加 RV_MQ_ENABLED=true
-# 3. 重建 backend
+# 2. 重建 backend（无需改 .env）
 docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 ```
 

@@ -1,7 +1,7 @@
 # BookHaven · 全栈阅读社区
 
 > 从 0 到 1 构建的全栈阅读社区：**Spring Boot 3 + Vue 3 + MySQL + Redis**。
-> 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性、书源同步状态机」这些后端高频面试题，落成真实可运行的业务代码。
+> 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性、书源同步状态机、DFA 内容机审」这些后端高频面试题，落成真实可运行的业务代码。
 
 ![管理后台](docs/screenshots/admin-dashboard.png)
 
@@ -23,8 +23,9 @@
 | 4 | **JWT 双 Token + RBAC** | JJWT 0.12，Access 30min / Refresh 7d | Token 白名单存 Redis，登出即失效；`@PreAuthorize` 按钮级鉴权 + 后端动态菜单 |
 | 5 | **积分一致性** | 流水为事实源 + 乐观锁 + 幂等键 | 条件更新 + version 重试；签到唯一键防重；兑换原子扣库存、支持 `Idempotency-Key`；对账接口差异为 0 |
 | 6 | **书源同步状态机** | 幂等 upsert + 失败重试/重放 | `PENDING → RUNNING → SUCCESS/FAILED`；唯一键防重，全量同步重复 3 次不产生脏数据 |
-| 7 | **事件总线双模式** | 统一 `DomainEvent`，本地总线默认 | 配置 `rv.mq.enabled=true` 一键切 RabbitMQ，业务代码零改动（同一套 Handler） |
+| 7 | **事件总线自动降级** | 统一 `DomainEvent` + 单一 `FallbackEventPublisher` | RabbitMQ 主通道，`AmqpException` 时自动降级进程内事件（30s 冷却后探测恢复），业务代码零感知；消费端 `eventId` 唯一键幂等 |
 | 8 | **分布式锁** | Redisson | 评分聚合、榜单更新等并发敏感写操作串行化 |
+| 9 | **内容安全流水线** | DFA 敏感词（最长匹配 + 归一化 + 干扰符跳过） | 章节命中转待复核、评论命中直接拒绝（文案不回显命中词）、采集整书前置扫描；词库热更新；审核历史只记异常与人工动作 |
 
 ---
 
@@ -44,10 +45,10 @@ flowchart LR
         F -->|可能存在| H[Caffeine L1 60s]
         H -->|miss| I[Redis L2 30min]
         I -->|miss| J[(MySQL 8)]
-        K[业务 Service] -->|DomainEvent| L{rv.mq.enabled?}
-        L -->|默认 false| M[本地事件总线]
-        L -->|true| N[RabbitMQ]
-        M & N --> O[阅读日统计 / 审核通知]
+        K[业务 Service] -->|DomainEvent| L[FallbackEventPublisher]
+        L -->|MQ 可用| N[RabbitMQ]
+        L -->|AmqpException 降级| M[本地事件总线]
+        M & N --> O[阅读日统计 / 审核通知 / 评论回复]
     end
     A & B -->|/api 反代| C
 ```
@@ -63,9 +64,9 @@ flowchart LR
 | 缓存 | Caffeine 3.2（L1）+ Redis 7（L2） |
 | 锁 / 布隆 | Redisson 3.52 + Redis Bitmap 自实现布隆 |
 | 数据库 | MySQL 8.0，`schema.sql` 自动建表 + Java 种子数据 |
-| 消息 | 本地事件总线（默认）；`rv.mq.enabled=true` 切换 RabbitMQ |
+| 消息 | RabbitMQ 主通道 + 本地事件总线自动降级（`FallbackEventPublisher`，无模式开关） |
 | 前端 | Vue 3.5、Vite 5.4、TypeScript、Element Plus 2.9、Pinia、ECharts |
-| 文档 / 质量 | SpringDoc OpenAPI 2.8、JUnit 5、AssertJ、Playwright 验收 |
+| 文档 / 质量 | SpringDoc OpenAPI 2.8、JUnit 5、AssertJ、MockMvc + H2 集成测试、Playwright 验收、GitHub Actions CI |
 
 ---
 
@@ -75,14 +76,14 @@ flowchart LR
 bookhaven/
 ├── rv-common        # R<T> / PageResult / ErrorCode / BizException
 ├── rv-framework     # JWT / RBAC / 两级缓存 / 布隆 / 限流 / Redisson 锁 / MQ 事件
-├── rv-system        # 用户、角色、权限、菜单、通知、审核事件监听
-├── rv-content       # 作者/分类/书籍/章节/阅读/评分/评论/排行/积分/统计
+├── rv-system        # 用户、角色、权限、菜单、通知分发、事件消费幂等
+├── rv-content       # 作者/分类/书籍/章节/阅读/评分/评论/排行/积分/统计/内容安全
 ├── rv-crawl         # 书源适配器、同步任务状态机、重试/重放、作业日志、调度
 ├── rv-server        # 启动模块、schema.sql、种子数据、文件上传、OpenAPI
 ├── web-admin        # 管理后台（Vue 3 + Element Plus）
 ├── web-portal       # 读者门户（Vue 3 + Element Plus）
 ├── deploy           # docker-compose + MySQL 初始化脚本
-├── docs             # 实施计划、验证记录、截图
+├── docs             # 实施计划、验证记录、编码标准、截图
 └── tools/e2e        # Playwright 验收脚本（不参与构建）
 ```
 
@@ -133,9 +134,10 @@ docker compose -f deploy/docker-compose.yml ps   # 5 个服务均应为 healthy
 
 ```powershell
 docker compose -f deploy/docker-compose.yml --profile mq up -d rabbitmq
-# 在 deploy\.env 增加 RV_MQ_ENABLED=true，然后重建 backend
 docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 ```
+
+无需改任何开关：后端优先投递 MQ，Broker 不可用时自动降级本地事件总线（30s 冷却窗口，恢复后自动切回）。
 
 管理台：<http://localhost:15673>（`rv / rv123456`）。
 
@@ -158,11 +160,20 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 - 布隆过滤器基于 Redis Bitmap + MD5 四路哈希，启动预热全量章节；Redis 不可用时 fail-open，宁可穿透不误杀。
 - 实测 400 并发章节请求：**144 个 200 + 256 个 429**；冷读 `cached=false`，二次读 `cached=true`（`docs/verification.md`）。
 
-### 异步统计与审核通知
+### 异步事件与审核通知
 
-- 统一事件体 `DomainEvent(eventId, type, bizId, occurredAt, payload)`。
-- 两条链路：书籍审核结果 → 管理员通知；章节阅读行为 → 书/平台日统计。
-- 本地模式用 `ApplicationEventPublisher`，RabbitMQ 模式用 `RabbitTemplate + @RabbitListener`，业务 Handler 完全复用。
+- 统一事件体 `DomainEvent(eventId, type, bizId, occurredAt, payload)`；事件类型收敛在 `EventTypes`，绑定覆盖由测试保证。
+- 发布端 `FallbackEventPublisher`：RabbitMQ 优先，抛 `AmqpException` 时降级进程内事件并冷却 30s，业务代码不感知传输方式。
+- 消费端：通知类 `AFTER_COMMIT + @Async`（事务提交后才消费，回滚不产生通知）；统计类 `AFTER_COMMIT` 同步 + 内部 try-catch（统计失败不回滚业务事务）。
+- 幂等：`msg_consume_log(event_id, consumer)` 唯一键与通知写入同事务，MQ 重投不会重复发通知。
+- 链路：章节机审命中 → 复核人通知；作者审核 → 管理员通知；评论回复 → 父评论作者站内信；章节阅读 → 书/平台日统计。
+
+### 内容安全流水线
+
+- 统一扫描点 `SensitiveWordService.scan`：DFA 最长匹配、大小写/全角归一化、干扰符（`·.*-` 与空格）跳过；词库增删改后整体重建（volatile 原子替换），空词库全通过。
+- 章节三路径（新增 / 编辑 / 发布）统一机审：未命中直接发布，命中落 `PENDING_REVIEW`（正常分支不抛异常，避免事务回滚吞掉拦截）；放行只认复核端点，编辑不会改变待复核状态。
+- 评论与书籍元数据命中直接拒绝 `SENSITIVE_WORD_HIT`，文案通用化、不回显命中词；采集走两阶段前置，整书文本先扫后写，命中整本拒绝、不碰库。
+- 审核历史 `content_audit_log` 只记异常与人工动作；管理端提供审核历史、评论治理、敏感词库与内容安全看板。
 
 ### 书源同步状态机
 
@@ -196,7 +207,9 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 | GET/POST/DELETE | `/api/portal/bookshelf` | 书架 |
 | GET/PUT | `/api/portal/read-record` | 阅读进度 |
 | POST | `/api/portal/ratings/{bookId}` | 评分 |
-| GET/POST | `/api/portal/comments` | 评论 |
+| GET/POST/DELETE | `/api/portal/comments` | 评论线程 / 发表 / 删除（楼中楼） |
+| POST/DELETE | `/api/portal/comments/{id}/like` | 点赞防重 / 取消点赞 |
+| GET/PUT | `/api/portal/notifications` | 站内信列表 / 未读数 / 已读 |
 | POST | `/api/portal/sign-in` | 签到 |
 | GET | `/api/portal/sign-in/month` | 月签到 |
 | GET | `/api/portal/points/*` | 积分账户/流水/商品/订单 |
@@ -215,6 +228,11 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 | GET/POST/PUT/DELETE | `/api/admin/books` | 书籍管理 |
 | PUT | `/api/admin/books/{id}/publish` | 上下架 |
 | GET/POST/PUT/DELETE | `/api/admin/chapters` | 章节 |
+| PUT | `/api/admin/chapters/{id}/review` | 章节复核（通过 / 驳回） |
+| GET/PUT/DELETE | `/api/admin/comments` | 评论治理（隐藏 / 恢复 / 删除） |
+| GET/POST/PUT/DELETE | `/api/admin/sensitive-words` | 敏感词库（含批量导入、启停） |
+| GET | `/api/admin/audit-logs` | 审核历史 |
+| GET | `/api/admin/content-security/stats` | 内容安全看板 |
 | GET/POST/PUT/DELETE | `/api/admin/authors` | 作者 |
 | GET/POST/PUT/DELETE | `/api/admin/categories` | 分类 |
 | GET/POST/PUT/DELETE | `/api/admin/crawl/sources` | 书源管理 |
@@ -233,6 +251,9 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 ## ✅ 验证与截图
 
 ```bash
+# 后端测试（H2 内存库，不需要 MySQL/Redis/Rabbit）
+mvn -B test
+
 # 健康检查
 curl http://localhost:18080/actuator/health
 
@@ -243,7 +264,7 @@ $env:RV_API_URL='http://localhost:18080'
 node tools/e2e/verify.mjs
 ```
 
-实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。
+实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。CI（`.github/workflows/ci.yml`）在每次推送与 PR 上跑 `mvn -B test` 与两端前端构建。
 
 | 截图 | 说明 |
 |---|---|
@@ -259,6 +280,7 @@ node tools/e2e/verify.mjs
 ## 📚 文档
 
 - [项目实施计划（解析 + 8 周路线）](docs/ReadVerse-项目实施计划.md)
+- [编码标准（判断性规则）](docs/coding-standards.md)
 - [Docker Desktop 部署说明](docs/docker-deployment.md)
 - [无 Docker 时的本地备用启动](docs/local-start.md)
 - [验收记录](docs/verification.md)
