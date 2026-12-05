@@ -243,7 +243,7 @@ $env:RV_API_URL='http://localhost:18080'
 node tools/e2e/verify.mjs
 ```
 
-实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)。
+实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。
 
 | 截图 | 说明 |
 |---|---|
