@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS book_comment (
     book_id BIGINT NOT NULL,
     chapter_id BIGINT DEFAULT NULL,
     parent_id BIGINT NOT NULL DEFAULT 0,
+    root_id BIGINT NOT NULL DEFAULT 0,
     content VARCHAR(1000) NOT NULL,
     like_count INT NOT NULL DEFAULT 0,
     status TINYINT NOT NULL DEFAULT 1,
@@ -242,7 +243,8 @@ CREATE TABLE IF NOT EXISTS book_comment (
     deleted TINYINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     KEY idx_comment_book (book_id, status, create_time),
-    KEY idx_comment_user (user_id)
+    KEY idx_comment_user (user_id),
+    KEY idx_comment_root (root_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS book_category_rel (
@@ -415,3 +417,63 @@ CREATE TABLE IF NOT EXISTS msg_consume_log (
     PRIMARY KEY (id),
     UNIQUE KEY uk_msg_consumer (msg_id, consumer)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- ============================================================
+-- 内容安全流水线（幂等加列：MySQL 8 无 ADD COLUMN IF NOT EXISTS，
+-- 脚本以 mode=always 反复执行，必须用 information_schema + PREPARE）
+-- ============================================================
+SET @root_col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'book_comment'
+      AND COLUMN_NAME = 'root_id');
+SET @root_col_ddl := IF(@root_col_exists = 0,
+    'ALTER TABLE book_comment ADD COLUMN root_id BIGINT NOT NULL DEFAULT 0, ADD KEY idx_comment_root (root_id)',
+    'SELECT 1');
+PREPARE root_col_stmt FROM @root_col_ddl;
+EXECUTE root_col_stmt;
+DEALLOCATE PREPARE root_col_stmt;
+
+-- 存量回复回填 root_id（幂等：WHERE root_id = 0 保证重复执行受影响行数为 0）
+UPDATE book_comment c
+JOIN book_comment p ON c.parent_id = p.id
+SET c.root_id = IF(p.parent_id = 0, p.id, p.root_id)
+WHERE c.parent_id > 0 AND c.root_id = 0;
+
+CREATE TABLE IF NOT EXISTS comment_like (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    comment_id BIGINT NOT NULL,
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_comment (user_id, comment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS content_audit_log (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    biz_type VARCHAR(20) NOT NULL,
+    biz_id BIGINT NOT NULL,
+    action VARCHAR(30) NOT NULL,
+    operator_id BIGINT NOT NULL,
+    from_status VARCHAR(20) NOT NULL,
+    to_status VARCHAR(20) NOT NULL,
+    remark VARCHAR(500) DEFAULT NULL,
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_audit_biz (biz_type, biz_id, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS content_sensitive_word (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    word VARCHAR(100) NOT NULL,
+    enabled TINYINT NOT NULL DEFAULT 1,
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_word (word)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 敏感词演示种子（无害演示词；INSERT IGNORE 保证幂等）
+INSERT IGNORE INTO content_sensitive_word (word) VALUES
+    ('示例敏感词'),
+    ('测试违禁词'),
+    ('演示屏蔽词');

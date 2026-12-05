@@ -122,13 +122,8 @@
           <el-form-item label="VIP">
             <el-switch v-model="form.isVip" active-text="VIP 书籍" />
           </el-form-item>
-          <el-form-item label="状态">
-            <el-select v-model="form.status" style="width:100%">
-              <el-option label="草稿" value="DRAFT" />
-              <el-option label="待审核" value="PENDING" />
-              <el-option label="已上架" value="ON_SHELF" />
-              <el-option label="已下架" value="OFF_SHELF" />
-            </el-select>
+          <el-form-item label="上架说明">
+            <span class="cell-sub">保存后为草稿，上架走列表"上架"操作</span>
           </el-form-item>
         </div>
       </el-form>
@@ -163,7 +158,7 @@ const dialogVisible = ref(false)
 const editingId = ref('')
 const query = reactive({ current: 1, size: 10, keyword: '', status: '', categoryId: '' })
 const form = reactive<any>({
-  title: '', subtitle: '', authorId: '', categoryId: '', coverUrl: '', intro: '', isVip: false, status: 'DRAFT'
+  title: '', subtitle: '', authorId: '', categoryId: '', coverUrl: '', intro: '', isVip: false
 })
 
 function can(code: string) { return store.hasPerm(code) }
@@ -194,7 +189,7 @@ function reset() { query.keyword = ''; query.status = ''; query.categoryId = '';
 
 function openCreate() {
   editingId.value = ''
-  Object.assign(form, { title: '', subtitle: '', authorId: authors.value[0]?.id || '', categoryId: categories.value[0]?.id || '', coverUrl: '', intro: '', isVip: false, status: 'DRAFT' })
+  Object.assign(form, { title: '', subtitle: '', authorId: authors.value[0]?.id || '', categoryId: categories.value[0]?.id || '', coverUrl: '', intro: '', isVip: false })
   dialogVisible.value = true
 }
 async function openEdit(row: any) {
@@ -202,7 +197,7 @@ async function openEdit(row: any) {
   editingId.value = row.id
   Object.assign(form, {
     title: detail.title, subtitle: detail.subtitle, authorId: detail.authorId, categoryId: detail.categoryId,
-    coverUrl: detail.coverUrl, intro: detail.intro, isVip: !!detail.isVip, status: detail.status
+    coverUrl: detail.coverUrl, intro: detail.intro, isVip: !!detail.isVip
   })
   dialogVisible.value = true
 }

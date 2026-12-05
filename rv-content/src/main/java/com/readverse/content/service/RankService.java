@@ -1,6 +1,7 @@
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.readverse.content.constant.BookStatus;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.mapper.ContentBookMapper;
 import com.readverse.content.vo.BookCardVO;
@@ -91,7 +92,7 @@ public class RankService {
             }
         }
         List<ContentBook> books = bookMapper.selectList(Wrappers.<ContentBook>lambdaQuery()
-                .eq(ContentBook::getStatus, "ON_SHELF")
+                .eq(ContentBook::getStatus, BookStatus.ON_SHELF)
                 .orderByDesc(ContentBook::getVisitCount)
                 .last("limit " + size));
         List<RankItemVO> result = new ArrayList<>();

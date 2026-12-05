@@ -17,6 +17,7 @@ dist/
 logs/
 uploads/
 .tmp/
+*.tmp
 *.log
 *.pid
 

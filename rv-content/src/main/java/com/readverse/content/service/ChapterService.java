@@ -3,6 +3,8 @@ package com.readverse.content.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.readverse.common.exception.BizException;
 import com.readverse.common.exception.ErrorCode;
+import com.readverse.content.constant.ChapterStatus;
+import com.readverse.content.dto.ChapterReviewRequest;
 import com.readverse.content.dto.ChapterSaveRequest;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.entity.ContentChapter;
@@ -15,6 +17,9 @@ import com.readverse.content.vo.ChapterSummaryVO;
 import com.readverse.framework.cache.BloomFilterService;
 import com.readverse.framework.cache.CacheProperties;
 import com.readverse.framework.cache.TwoLevelCacheService;
+import com.readverse.framework.mq.DomainEvent;
+import com.readverse.framework.mq.EventPublisher;
+import com.readverse.framework.mq.EventTypes;
 import com.readverse.framework.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,18 +27,24 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * 章节服务：阅读详情（缓存链路核心）、目录、章节管理与 VIP 解锁校验。
+ * 章节服务：阅读详情（缓存链路核心）、目录、章节管理与 VIP 解锁校验、机审复核流水线。
  *
  * <p>详情读取的三级防护链（面试重点）：
  * 布隆过滤器拦截不存在的 ID（防穿透）→ 空值缓存拦截刚被删的 ID（防穿透残余）→
  * 二级缓存 Caffeine L1 / Redis L2 → MySQL 回源。
- * L2 TTL 取配置值，命中缓存时 VO 的 cached 标记置 true 便于压测验证。
+ *
+ * <p>内容安全流水线：create/update/publish 三处 PUBLISHED 路径统一过 scanOrHold——
+ * 未命中直接发布；命中落 PENDING_REVIEW（正常分支不抛异常，防事务回滚吞拦截），
+ * 留 FLAGGED 历史并发 CHAPTER_AUDIT_FLAGGED 事件通知复核人；
+ * PENDING_REVIEW → PUBLISHED 只认复核放行动作（publish 端点不放行待复核内容）。
  */
 @Slf4j
 @Service
@@ -47,6 +58,9 @@ public class ChapterService {
     private final TwoLevelCacheService cache;
     private final BloomFilterService bloom;
     private final CacheProperties cacheProperties;
+    private final SensitiveWordService sensitiveWordService;
+    private final AuditLogService auditLogService;
+    private final EventPublisher eventPublisher;
 
     /**
      * 布隆过滤器预热：应用启动时执行一次，之后每天凌晨 4 点重建
@@ -99,7 +113,7 @@ public class ChapterService {
             throw new BizException(ErrorCode.NOT_FOUND, "章节不存在");
         }
         ContentChapter chapter = chapterMapper.selectById(id);
-        if (chapter == null || !"PUBLISHED".equals(chapter.getStatus())) {
+        if (chapter == null || !ChapterStatus.PUBLISHED.equals(chapter.getStatus())) {
             // 未发布/不存在的章节写入空值缓存
             cache.put(nullKey, "1", cacheProperties.getNullTtlSeconds());
             throw new BizException(ErrorCode.NOT_FOUND, "章节不存在");
@@ -111,13 +125,13 @@ public class ChapterService {
         ContentBook book = bookMapper.selectById(chapter.getBookId());
         ContentChapter prev = chapterMapper.selectOne(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(ContentChapter::getBookId, chapter.getBookId())
-                .eq(ContentChapter::getStatus, "PUBLISHED")
+                .eq(ContentChapter::getStatus, ChapterStatus.PUBLISHED)
                 .lt(ContentChapter::getChapterNo, chapter.getChapterNo())
                 .orderByDesc(ContentChapter::getChapterNo)
                 .last("limit 1"));
         ContentChapter next = chapterMapper.selectOne(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(ContentChapter::getBookId, chapter.getBookId())
-                .eq(ContentChapter::getStatus, "PUBLISHED")
+                .eq(ContentChapter::getStatus, ChapterStatus.PUBLISHED)
                 .gt(ContentChapter::getChapterNo, chapter.getChapterNo())
                 .orderByAsc(ContentChapter::getChapterNo)
                 .last("limit 1"));
@@ -160,14 +174,18 @@ public class ChapterService {
         return bookEntitlement != null && bookEntitlement > 0;
     }
 
-    /** 管理端：按书籍列出章节（含未发布）。 */
+    /** 管理端：按书籍列出章节（含未发布/待复核）。 */
     public List<ContentChapter> adminList(Long bookId) {
         return chapterMapper.selectList(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(bookId != null, ContentChapter::getBookId, bookId)
                 .orderByAsc(ContentChapter::getChapterNo));
     }
 
-    /** 新建章节：校验章节号唯一，同步布隆注册 + 刷新书籍元数据。 */
+    /**
+     * 新建章节：校验章节号唯一 → 机审分流 → 同步布隆注册 + 刷新书籍元数据。
+     * 未命中直接 PUBLISHED 落库（不引入多余中间 UPDATE，章节元数据统计只认 PUBLISHED）；
+     * 命中落 PENDING_REVIEW 并发复核通知。
+     */
     @Transactional
     public ContentChapter create(ChapterSaveRequest request) {
         ContentBook book = bookMapper.selectById(request.bookId());
@@ -183,18 +201,31 @@ public class ChapterService {
         }
         ContentChapter chapter = new ContentChapter();
         apply(chapter, request);
-        chapter.setStatus("PUBLISHED");
-        chapter.setPublishTime(LocalDateTime.now());
         chapter.setDeleted(0);
+        List<String> hits = sensitiveWordService.scan(request.content());
+        if (hits.isEmpty()) {
+            chapter.setStatus(ChapterStatus.PUBLISHED);
+            chapter.setPublishTime(LocalDateTime.now());
+        } else {
+            // 机审命中：拦截进待复核（正常分支不抛异常，防事务回滚吞拦截）
+            chapter.setStatus(ChapterStatus.PENDING_REVIEW);
+        }
         chapterMapper.insert(chapter);
         // 新章节立即注册布隆：晚于下一次读者访问就可能被防穿透链路误杀
         bloom.add(chapter.getId());
         // 章节数/总字数/最新章节冗余字段同步刷新
         bookService.refreshMeta(chapter.getBookId());
+        if (!hits.isEmpty()) {
+            flagForReview(chapter, book, hits, "NONE");
+        }
         return chapter;
     }
 
-    /** 更新章节：更新后立即失效两级缓存（正文 + 空值标记），保证读者看到新内容。 */
+    /**
+     * 更新章节：机审分流后失效两级缓存（正文 + 空值标记）。
+     * 未命中保持/回到 PUBLISHED（既有语义：编辑即发布）；已发布章节命中转 PENDING_REVIEW
+     * 时依赖本方法既有的双缓存清理实现"立即不可见"（正文缓存 TTL 1800s，缺失清理将延迟 30 分钟）。
+     */
     @Transactional
     public ContentChapter update(Long id, ChapterSaveRequest request) {
         ContentChapter chapter = chapterMapper.selectById(id);
@@ -209,13 +240,23 @@ public class ChapterService {
         if (exists != null && exists > 0) {
             throw new BizException(ErrorCode.CONFLICT, "章节号已存在");
         }
+        String fromStatus = chapter.getStatus();
         apply(chapter, request);
+        List<String> hits = sensitiveWordService.scan(request.content());
+        if (hits.isEmpty()) {
+            chapter.setStatus(ChapterStatus.PUBLISHED);
+        } else {
+            chapter.setStatus(ChapterStatus.PENDING_REVIEW);
+        }
         chapterMapper.updateById(chapter);
         bloom.add(chapter.getId());
         // 正文缓存与空值标记都要清：不清正文缓存读者读到旧内容，不清空值标记可能残留误拦
         cache.evict("rv:chapter:" + id);
         cache.evict("rv:chapter:null:" + id);
         bookService.refreshMeta(chapter.getBookId());
+        if (!hits.isEmpty()) {
+            flagForReview(chapter, bookMapper.selectById(chapter.getBookId()), hits, fromStatus);
+        }
         return chapter;
     }
 
@@ -233,23 +274,109 @@ public class ChapterService {
         bookService.refreshMeta(chapter.getBookId());
     }
 
-    /** 发布章节：置 PUBLISHED 状态并注册布隆、失效旧缓存。 */
+    /**
+     * 发布章节：仅 DRAFT 可发布（PUBLISHED 幂等重发布维持既有行为），且必须再过一次机审不绕过扫描。
+     * PENDING_REVIEW 拒绝发布（AUDIT_STATE_ILLEGAL）——放行只认复核动作。
+     *
+     * @return 落库后的章节状态（PUBLISHED / PENDING_REVIEW）
+     */
     @Transactional
-    public void publish(Long id) {
+    public String publish(Long id) {
         ContentChapter chapter = chapterMapper.selectById(id);
         if (chapter == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "章节不存在");
         }
-        chapter.setStatus("PUBLISHED");
-        chapter.setPublishTime(LocalDateTime.now());
+        if (!ChapterStatus.canPublish(chapter.getStatus())) {
+            throw new BizException(ErrorCode.AUDIT_STATE_ILLEGAL, "待复核章节需先通过复核后发布");
+        }
+        List<String> hits = sensitiveWordService.scan(chapter.getContent());
+        String fromStatus = chapter.getStatus();
+        if (!hits.isEmpty()) {
+            chapter.setStatus(ChapterStatus.PENDING_REVIEW);
+            chapterMapper.updateById(chapter);
+            // 待复核不可读：双 key 都清，立即可见性生效
+            cache.evict("rv:chapter:" + id);
+            cache.evict("rv:chapter:null:" + id);
+            flagForReview(chapter, bookMapper.selectById(chapter.getBookId()), hits, fromStatus);
+            return ChapterStatus.PENDING_REVIEW;
+        }
+        chapter.setStatus(ChapterStatus.PUBLISHED);
+        if (chapter.getPublishTime() == null) {
+            chapter.setPublishTime(LocalDateTime.now());
+        }
         chapterMapper.updateById(chapter);
-        // 发布即可被读者访问：注册布隆并清掉旧状态缓存
+        // 发布即可被读者访问：注册布隆并清掉正文缓存与空值标记（补齐既有单清漏洞）
         bloom.add(id);
         cache.evict("rv:chapter:" + id);
+        cache.evict("rv:chapter:null:" + id);
         bookService.refreshMeta(chapter.getBookId());
+        return ChapterStatus.PUBLISHED;
     }
 
-    /** 保存请求落到实体：字数按去空白后的内容长度计算。 */
+    /**
+     * 复核待审章节：APPROVE → PUBLISHED（补发布时间 + 双缓存失效）；
+     * REJECT → DRAFT（可改后重新发布），驳回必须填写备注。
+     *
+     * @return 落库后的章节状态
+     */
+    @Transactional
+    public String review(Long id, ChapterReviewRequest request) {
+        ContentChapter chapter = chapterMapper.selectById(id);
+        if (chapter == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "章节不存在");
+        }
+        if (!ChapterStatus.canReview(chapter.getStatus())) {
+            throw new BizException(ErrorCode.AUDIT_STATE_ILLEGAL, "仅待复核章节可以复核");
+        }
+        Long operatorId = SecurityUtils.getUserIdOrNull();
+        if ("APPROVE".equals(request.action())) {
+            chapter.setStatus(ChapterStatus.PUBLISHED);
+            chapter.setPublishTime(LocalDateTime.now());
+            chapterMapper.updateById(chapter);
+            // 放行立即对读者可见：布隆注册 + 正文与空值双缓存失效
+            bloom.add(id);
+            cache.evict("rv:chapter:" + id);
+            cache.evict("rv:chapter:null:" + id);
+            bookService.refreshMeta(chapter.getBookId());
+            auditLogService.record(AuditLogService.BIZ_CHAPTER, id, "REVIEW_PASSED",
+                    operatorId, ChapterStatus.PENDING_REVIEW, ChapterStatus.PUBLISHED, request.remark());
+            return ChapterStatus.PUBLISHED;
+        }
+        if (!StringUtils.hasText(request.remark())) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "驳回必须填写备注");
+        }
+        chapter.setStatus(ChapterStatus.DRAFT);
+        chapterMapper.updateById(chapter);
+        cache.evict("rv:chapter:" + id);
+        cache.evict("rv:chapter:null:" + id);
+        bookService.refreshMeta(chapter.getBookId());
+        auditLogService.record(AuditLogService.BIZ_CHAPTER, id, "REVIEW_REJECTED",
+                operatorId, ChapterStatus.PENDING_REVIEW, ChapterStatus.DRAFT, request.remark());
+        return ChapterStatus.DRAFT;
+    }
+
+    /** 机审命中统一处置：留 FLAGGED 历史 + 发复核通知事件（bizId=bookId，供通知落库定位书籍）。 */
+    private void flagForReview(ContentChapter chapter, ContentBook book, List<String> hits, String fromStatus) {
+        Long operatorId = SecurityUtils.getUserIdOrNull();
+        String operatorNickname = "";
+        var loginUser = SecurityUtils.getLoginUserOrNull();
+        if (loginUser != null) {
+            operatorNickname = loginUser.getNickname();
+        }
+        String hitWords = String.join("、", hits);
+        auditLogService.record(AuditLogService.BIZ_CHAPTER, chapter.getId(), "FLAGGED",
+                operatorId, fromStatus, ChapterStatus.PENDING_REVIEW, hitWords);
+        eventPublisher.publish(DomainEvent.of(EventTypes.CHAPTER_AUDIT_FLAGGED, chapter.getBookId(),
+                Map.of("chapterId", chapter.getId(),
+                        "bookId", chapter.getBookId(),
+                        "title", book == null ? "" : book.getTitle(),
+                        "hitWords", hitWords,
+                        "operatorId", operatorId == null ? 0L : operatorId,
+                        "operatorNickname", operatorNickname)));
+        log.info("Chapter {} flagged by sensitive words [{}], held for review", chapter.getId(), hitWords);
+    }
+
+    /** 保存请求落到实体：字数按去空白后的内容长度计算。状态不由请求决定（机审/复核专用）。 */
     private void apply(ContentChapter chapter, ChapterSaveRequest request) {
         chapter.setBookId(request.bookId());
         chapter.setChapterNo(request.chapterNo());
@@ -257,7 +384,6 @@ public class ChapterService {
         chapter.setContent(request.content());
         chapter.setWordCount(request.content() == null ? 0 : request.content().replaceAll("\\s", "").length());
         chapter.setIsVip(Boolean.TRUE.equals(request.isVip()));
-        chapter.setStatus("PUBLISHED");
     }
 
     /** 门户目录：已发布章节摘要列表。 */

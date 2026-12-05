@@ -24,7 +24,13 @@
               </template>
               <el-menu-item v-for="child in menu.children" :key="child.id" :index="child.path">
                 <el-icon><component :is="child.icon || 'Document'" /></el-icon>
-                <span>{{ child.name }}</span>
+                <template #title>
+                  <span class="menu-item-with-badge">
+                    {{ child.name }}
+                    <el-badge v-if="child.path === '/content/chapters' && pendingReview" :value="pendingReview" :max="99"
+                      class="review-badge" />
+                  </span>
+                </template>
               </el-menu-item>
             </el-sub-menu>
             <el-menu-item v-else :index="menu.path">
@@ -110,11 +116,12 @@
  * 页面说明：后台整体布局：动态侧边栏菜单（后端 /menus 按权限返回）、通知铃铛（未读数/已读）、用户下拉（改密/登出）。
  */
 
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../stores/user'
 import { notifyApi } from '../api/system'
+import { contentSecurityApi } from '../api/content'
 import { Bell, ArrowDown, Fold, Expand } from '@element-plus/icons-vue'
 
 const store = useUserStore()
@@ -125,6 +132,9 @@ const showNotify = ref(false)
 const profileVisible = ref(false)
 const unread = ref(0)
 const notifications = ref<any[]>([])
+// 待复核章节徽标：复核人可见，60s 轮询保持新鲜
+const pendingReview = ref(0)
+let pollTimer: number | undefined
 
 const menus = computed(() => store.menus)
 const roleText = computed(() => {
@@ -154,6 +164,16 @@ async function onCommand(command: string) {
   }
 }
 
+async function loadPendingReview() {
+  if (!store.hasPerm('content:chapter:review')) return
+  try {
+    const stats: any = await contentSecurityApi.stats()
+    pendingReview.value = stats.pendingReview || 0
+  } catch (e) {
+    // badge is non-critical
+  }
+}
+
 onMounted(async () => {
   if (!store.user) {
     try {
@@ -163,5 +183,22 @@ onMounted(async () => {
     }
   }
   loadNotify()
+  loadPendingReview()
+  pollTimer = window.setInterval(loadPendingReview, 60_000)
+})
+onBeforeUnmount(() => {
+  if (pollTimer) window.clearInterval(pollTimer)
 })
 </script>
+
+<style scoped>
+.menu-item-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.review-badge :deep(.el-badge__content) {
+  position: static;
+  transform: none;
+}
+</style>

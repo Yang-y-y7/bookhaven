@@ -15,6 +15,8 @@ import com.readverse.content.vo.BookshelfItemVO;
 import com.readverse.content.vo.ReadRecordVO;
 import com.readverse.framework.mq.DomainEvent;
 import com.readverse.framework.mq.EventPublisher;
+import com.readverse.content.constant.BookStatus;
+import com.readverse.framework.mq.EventTypes;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,7 +60,7 @@ public class ReadingService {
     @Transactional
     public void add(Long userId, Long bookId) {
         ContentBook book = bookService.getEntity(bookId);
-        if (!"ON_SHELF".equals(book.getStatus())) {
+        if (!BookStatus.ON_SHELF.equals(book.getStatus())) {
             throw new BizException(ErrorCode.NOT_FOUND, "书籍未上架");
         }
         Long exists = bookshelfMapper.selectCount(Wrappers.<ReaderBookshelf>lambdaQuery()
@@ -129,7 +131,7 @@ public class ReadingService {
         // 同步书架"最近阅读"，不在书架的书自动加入
         updateShelf(userId, request.bookId(), chapter);
         // 发布 CHAPTER_READ 事件：日统计与排行榜消费，主流程不等待统计结果
-        eventPublisher.publish(DomainEvent.of("CHAPTER_READ", request.bookId(),
+        eventPublisher.publish(DomainEvent.of(EventTypes.CHAPTER_READ, request.bookId(),
                 Map.of("userId", userId, "bookId", request.bookId(), "chapterId", request.chapterId())));
         return toVO(record);
     }

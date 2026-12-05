@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.readverse.common.exception.BizException;
 import com.readverse.common.exception.ErrorCode;
 import com.readverse.common.result.PageResult;
+import com.readverse.content.constant.AuthorStatus;
+import com.readverse.content.constant.BookStatus;
+import com.readverse.content.constant.ChapterStatus;
 import com.readverse.content.entity.ContentAuthor;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.entity.ContentCategory;
@@ -14,7 +17,9 @@ import com.readverse.content.mapper.ContentAuthorMapper;
 import com.readverse.content.mapper.ContentBookMapper;
 import com.readverse.content.mapper.ContentCategoryMapper;
 import com.readverse.content.mapper.ContentChapterMapper;
+import com.readverse.content.service.AuditLogService;
 import com.readverse.content.service.BookService;
+import com.readverse.content.service.SensitiveWordService;
 import com.readverse.crawl.adapter.MockSourceAdapter;
 import com.readverse.crawl.dto.CrawlSourceRequest;
 import com.readverse.crawl.entity.CrawlBookMap;
@@ -35,6 +40,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 
 /**
  * 书源同步服务：书源管理、任务状态机、幂等 upsert、作业日志、失败重试。
@@ -68,6 +77,8 @@ public class CrawlService {
     private final MockSourceAdapter adapter;
     private final BloomFilterService bloom;
     private final TwoLevelCacheService cache;
+    private final SensitiveWordService sensitiveWordService;
+    private final AuditLogService auditLogService;
 
     /** 查询全部书源（按创建时间倒序）。 */
     public List<CrawlSource> sources() {
@@ -150,10 +161,10 @@ public class CrawlService {
             throw new BizException("书源已停用");
         }
         // type 缺省按 FULL 全量处理，bookId 为 null 时 CHAPTER 类型会校验拦截
-        return run(source, type == null ? "FULL" : type, null);
+        return run(source, type == null ? "FULL" : type, null, Set.of());
     }
 
-    /** 失败任务重放：按原任务类型重新执行，retryTimes 递增。
+    /** 失败任务重放：按原任务类型重新执行，retryTimes 递增；FULL 重放按失败清单跳过被拒书籍（防"失败→重试→再命中"永久循环）。
      * @throws BizException 任务不存在或正在执行中 */
     @Transactional
     public CrawlTask retry(Long taskId) {
@@ -168,8 +179,27 @@ public class CrawlService {
         // 重试计数 +1，配合 maxRetry=3 供管理端判断是否还需人工介入
         task.setRetryTimes((task.getRetryTimes() == null ? 0 : task.getRetryTimes()) + 1);
         CrawlSource source = getSource(task.getSourceId());
-        // 沿用原任务类型与目标书籍：FULL 重放全量，CHAPTER 重放单书
-        return run(source, task.getTaskType(), task.getBookId());
+        // 沿用原任务类型与目标书籍：FULL 重放全量（跳过曾被机审拒绝的书），CHAPTER 重放单书（人工明确意图不跳过）
+        return run(source, task.getTaskType(), task.getBookId(), parseRejectedIds(task.getMessage()));
+    }
+
+    /** 从任务 message 解析被拒书籍清单（格式 "…, rejected=extId1,extId2"），无则空集。 */
+    private Set<String> parseRejectedIds(String message) {
+        Set<String> rejected = new HashSet<>();
+        if (message == null) {
+            return rejected;
+        }
+        int index = message.indexOf("rejected=");
+        if (index < 0) {
+            return rejected;
+        }
+        for (String id : message.substring(index + "rejected=".length()).split(",")) {
+            String trimmed = id.trim();
+            if (!trimmed.isEmpty()) {
+                rejected.add(trimmed);
+            }
+        }
+        return rejected;
     }
 
     /** 取书源实体，不存在抛 NOT_FOUND。 */
@@ -186,7 +216,7 @@ public class CrawlService {
      * finally 中统一落终态（SUCCESS/FAILED）与耗时统计。
      * 单本书失败只累计 fail 计数，不中断整批同步。
      */
-    private CrawlTask run(CrawlSource source, String type, Long bookId) {
+    private CrawlTask run(CrawlSource source, String type, Long bookId, Set<String> skipExternalIds) {
         CrawlTask task = new CrawlTask();
         task.setSourceId(source.getId());
         task.setTaskType(type);
@@ -209,16 +239,29 @@ public class CrawlService {
 
         int success = 0;
         int fail = 0;
+        int skipped = 0;
+        // 被机审拒绝的书（外部书源 ID）：整本判失败 + 清单进任务 message，供重试跳过
+        Set<String> rejectedExternalIds = new LinkedHashSet<>();
         try {
             if ("CHAPTER".equals(type)) {
-                // 增量：仅同步指定书籍的章节
+                // 增量：仅同步指定书籍的章节（人工单书重放，机审命中进外层 catch 整任务 FAILED）
                 success = syncChaptersForBook(source, bookId);
             } else {
                 // 全量：逐本拉取并 upsert，单本失败不中断
                 for (MockSourceAdapter.MockBook mockBook : adapter.fetchBooks()) {
+                    // 重试跳过失败清单：词库未变时被拒书必然再拒，跳过防永久失败循环
+                    if (skipExternalIds.contains(mockBook.externalId())) {
+                        skipped++;
+                        continue;
+                    }
                     try {
                         upsertBook(source, mockBook);
                         success++;
+                    } catch (SyncRejectedException e) {
+                        // 机审拒绝：整本判失败，外部 ID 进重试跳过清单
+                        fail++;
+                        rejectedExternalIds.add(mockBook.externalId());
+                        log.warn("Sync book {} rejected by sensitive words: {}", mockBook.externalId(), e.getMessage());
                     } catch (Exception e) {
                         // 失败隔离：只计数不抛出，保证整批同步推进到底
                         fail++;
@@ -229,9 +272,16 @@ public class CrawlService {
                 source.setLastSyncTime(LocalDateTime.now());
                 sourceMapper.updateById(source);
             }
-            // 有失败计数即整体判 FAILED，明细见 message（success=x, fail=y）
+            // 有失败计数即整体判 FAILED，明细见 message（success=x, fail=y[, rejected=…][, skipped=n]）
             task.setState(fail == 0 ? "SUCCESS" : "FAILED");
-            task.setMessage("success=" + success + ", fail=" + fail);
+            StringBuilder message = new StringBuilder("success=" + success + ", fail=" + fail);
+            if (!rejectedExternalIds.isEmpty()) {
+                message.append(", rejected=").append(String.join(",", rejectedExternalIds));
+            }
+            if (skipped > 0) {
+                message.append(", skipped=").append(skipped);
+            }
+            task.setMessage(message.toString());
             jobLog.setState(fail == 0 ? "SUCCESS" : "FAILED");
         } catch (Exception e) {
             // 整批级异常（如拉书源失败）：任务与日志统一落 FAILED
@@ -259,7 +309,7 @@ public class CrawlService {
         jobLogMapper.updateById(log);
     }
 
-    /** 增量章节同步：校验书籍在书源映射中，逐章 upsert 后刷新书籍元数据。 */
+    /** 增量章节同步：校验书籍在书源映射中 → 整书文本机审前置 → 逐章 diff upsert → 刷新书籍元数据。 */
     private int syncChaptersForBook(CrawlSource source, Long bookId) {
         if (bookId == null) {
             throw new BizException("章节同步必须指定 bookId");
@@ -275,8 +325,10 @@ public class CrawlService {
         MockSourceAdapter.MockBook mockBook = adapter.fetchBooks().stream()
                 .filter(b -> b.externalId().equals(map.getExternalBookId()))
                 .findFirst().orElseThrow(() -> new BizException("示例源中找不到对应书籍"));
+        // 机审前置：单书章节文本先整体扫描，命中记 SYNC_REJECTED 并整任务 FAILED（不碰库，旧正文保留在线）
+        rejectIfSensitive(bookId, mockBook);
         int count = 0;
-        // 逐章 upsert：已有章节只更新正文，章节号即幂等键
+        // 逐章 diff upsert：已有章节无变化零写库，章节号即幂等键
         for (MockSourceAdapter.MockChapter chapter : mockBook.chapters()) {
             upsertChapter(bookId, chapter);
             count++;
@@ -287,11 +339,38 @@ public class CrawlService {
     }
 
     /**
+     * 机审前置（两阶段）：书名 + 简介 + 全部章节正文在写库前一次性扫描。
+     * 命中则整本拒绝——不碰库、无回滚需求、旧正文天然保留在线，
+     * 优于"先写后审+事务回滚"（避免部分章节入库后再回滚的复杂性）。
+     * 命中留 SYNC_REJECTED 历史（biz_id 为已映射书籍的本地 bookId，未映射新书为 0）。
+     */
+    private void rejectIfSensitive(Long localBookId, MockSourceAdapter.MockBook mockBook) {
+        StringBuilder text = new StringBuilder();
+        text.append(mockBook.title() == null ? "" : mockBook.title()).append('\n');
+        text.append(mockBook.intro() == null ? "" : mockBook.intro()).append('\n');
+        for (MockSourceAdapter.MockChapter chapter : mockBook.chapters()) {
+            text.append(chapter.title() == null ? "" : chapter.title()).append('\n');
+            text.append(chapter.content() == null ? "" : chapter.content()).append('\n');
+        }
+        List<String> hits = sensitiveWordService.scan(text.toString());
+        if (hits.isEmpty()) {
+            return;
+        }
+        String hitWords = String.join("、", hits);
+        auditLogService.record(AuditLogService.BIZ_CHAPTER, localBookId, "SYNC_REJECTED",
+                0L, "SYNC", "REJECTED", hitWords);
+        throw new SyncRejectedException("内容命中敏感词：" + hitWords);
+    }
+
+    /**
      * 单本书幂等 upsert：分类/作者查不到则自动创建 →
      * 通过映射表定位本地书籍（映射缺失时按"标题+作者"兜底找回）→
      * 新建或更新 → 维护映射表 last_sync_time → 章节逐条 upsert → 刷新元数据。
      */
     private void upsertBook(CrawlSource source, MockSourceAdapter.MockBook mockBook) {
+        // 机审前置：整书文本（书名+简介+全部章节）写库前一次性扫描，命中整本拒绝不碰库
+        rejectIfSensitive(resolveLocalBookId(source, mockBook), mockBook);
+
         // 分类不存在则自动创建（parentId=0 顶级分类），保证外键链路完整
         ContentCategory category = categoryMapper.selectOne(Wrappers.<ContentCategory>lambdaQuery()
                 .eq(ContentCategory::getCode, mockBook.categoryCode()));
@@ -310,8 +389,8 @@ public class CrawlService {
         if (author == null) {
             author = new ContentAuthor();
             author.setName(mockBook.author());
-            author.setIntro("ReadVerse 示例作者");
-            author.setStatus("APPROVED");
+            author.setIntro("BookHaven 示例作者");
+            author.setStatus(AuthorStatus.APPROVED);
             author.setBookCount(0);
             author.setDeleted(0);
             authorMapper.insert(author);
@@ -333,12 +412,12 @@ public class CrawlService {
             // 新书：先插入拿自增 ID，再回填依赖 ID 的封面路径
             book = new ContentBook();
             book.setTitle(mockBook.title());
-            book.setSubtitle("ReadVerse 示例书源");
+            book.setSubtitle("BookHaven 示例书源");
             book.setAuthorId(author.getId());
             book.setCategoryId(category.getId());
             book.setCoverUrl("https://picsum.photos/seed/readverse-" + mockBook.externalId() + "/300/420");
             book.setIntro(mockBook.intro());
-            book.setStatus("ON_SHELF");
+            book.setStatus(BookStatus.ON_SHELF);
             book.setScore(BigDecimal.valueOf(4.2));
             book.setRatingCount(0);
             book.setVisitCount(0L);
@@ -352,12 +431,15 @@ public class CrawlService {
             book.setCoverUrl("/api/portal/books/" + book.getId() + "/cover");
             bookMapper.updateById(book);
         } else {
-            // 已有书：只刷新可变字段，不动评分/访问量等读者侧数据
-            book.setCategoryId(category.getId());
-            book.setIntro(mockBook.intro());
-            book.setStatus("ON_SHELF");
-            book.setCoverUrl("/api/portal/books/" + book.getId() + "/cover");
-            bookMapper.updateById(book);
+            // 已有书：diff 跳过——简介/分类无变化的重复同步零写库；
+            // **不触碰状态**：运营下架的书不会被重复同步重新上架（上架只走管理端 publish）
+            boolean dirty = !Objects.equals(book.getIntro(), mockBook.intro())
+                    || !Objects.equals(book.getCategoryId(), category.getId());
+            if (dirty) {
+                book.setIntro(mockBook.intro());
+                book.setCategoryId(category.getId());
+                bookMapper.updateById(book);
+            }
         }
 
         // 维护映射表：首次建映射，后续仅刷新 last_sync_time
@@ -384,10 +466,11 @@ public class CrawlService {
     }
 
     private void upsertChapter(Long bookId, MockSourceAdapter.MockChapter mockChapter) {
-        // 唯一键幂等：按 (book_id, chapter_no) 定位，存在即更新正文，不存在才插入
+        // 唯一键幂等：按 (book_id, chapter_no) 定位，存在即 diff 更新，不存在才插入
         ContentChapter chapter = chapterMapper.selectOne(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(ContentChapter::getBookId, bookId)
                 .eq(ContentChapter::getChapterNo, mockChapter.chapterNo()));
+        int newWordCount = mockChapter.content().replaceAll("\\s", "").length();
         if (chapter == null) {
             // 新章节：字数按去空白后内容长度计算
             chapter = new ContentChapter();
@@ -395,24 +478,38 @@ public class CrawlService {
             chapter.setChapterNo(mockChapter.chapterNo());
             chapter.setTitle(mockChapter.title());
             chapter.setContent(mockChapter.content());
-            chapter.setWordCount(mockChapter.content().replaceAll("\\s", "").length());
+            chapter.setWordCount(newWordCount);
             chapter.setIsVip(false);
-            chapter.setStatus("PUBLISHED");
+            chapter.setStatus(ChapterStatus.PUBLISHED);
             chapter.setPublishTime(LocalDateTime.now());
             chapter.setDeleted(0);
             chapterMapper.insert(chapter);
         } else {
-            // 已有章节：更新标题/正文/字数，同步次数再多也只此一条记录
-            chapter.setTitle(mockChapter.title());
-            chapter.setContent(mockChapter.content());
-            chapter.setWordCount(mockChapter.content().replaceAll("\\s", "").length());
-            chapter.setStatus("PUBLISHED");
-            chapterMapper.updateById(chapter);
-            // 正文已更新，失效该章节缓存避免读者读到旧内容
-            cache.evict("rv:chapter:" + chapter.getId());
+            // 已有章节：diff 跳过——标题/正文/字数无变化的重复同步零写库；
+            // **不触碰状态**：待复核/驳回章节不会被同步重置为发布
+            boolean dirty = !Objects.equals(chapter.getContent(), mockChapter.content())
+                    || !Objects.equals(chapter.getTitle(), mockChapter.title())
+                    || !Objects.equals(chapter.getWordCount(), newWordCount);
+            if (dirty) {
+                chapter.setTitle(mockChapter.title());
+                chapter.setContent(mockChapter.content());
+                chapter.setWordCount(newWordCount);
+                chapterMapper.updateById(chapter);
+                // 正文已更新，正文与空值缓存双清，避免读者读到旧内容或残留误拦
+                cache.evict("rv:chapter:" + chapter.getId());
+                cache.evict("rv:chapter:null:" + chapter.getId());
+            }
         }
         // 新章节注册进布隆过滤器，否则会被详情接口的防穿透链路误拦
         bloom.add(chapter.getId());
+    }
+
+    /** 按 (sourceId, externalBookId) 解析本地 bookId，未映射新书返回 0（SYNC_REJECTED 历史按整本粒度）。 */
+    private Long resolveLocalBookId(CrawlSource source, MockSourceAdapter.MockBook mockBook) {
+        CrawlBookMap map = mapMapper.selectOne(Wrappers.<CrawlBookMap>lambdaQuery()
+                .eq(CrawlBookMap::getSourceId, source.getId())
+                .eq(CrawlBookMap::getExternalBookId, mockBook.externalId()));
+        return map == null || map.getBookId() == null ? 0L : map.getBookId();
     }
 
     /** 看板：未完成任务数（PENDING/RUNNING/RETRYING）。 */

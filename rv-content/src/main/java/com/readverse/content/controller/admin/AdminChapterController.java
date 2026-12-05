@@ -1,6 +1,7 @@
 package com.readverse.content.controller.admin;
 
 import com.readverse.common.result.R;
+import com.readverse.content.dto.ChapterReviewRequest;
 import com.readverse.content.dto.ChapterSaveRequest;
 import com.readverse.content.entity.ContentChapter;
 import com.readverse.content.service.ChapterService;
@@ -65,11 +66,18 @@ public class AdminChapterController {
         return R.ok();
     }
 
-    /** 发布章节：置 PUBLISHED 并注册布隆，门户立即可读。 */
+    /** 发布章节：仅 DRAFT 可发布（PUBLISHED 幂等），必须再过机审；命中转待复核。 */
     @PutMapping("/{id}/publish")
     @PreAuthorize("hasAuthority('content:chapter:publish')")
     public R<Void> publish(@PathVariable Long id) {
         chapterService.publish(id);
         return R.ok();
+    }
+
+    /** 复核待审章节：APPROVE 放行 / REJECT 驳回，PENDING_REVIEW→PUBLISHED 只认本端点。 */
+    @PutMapping("/{id}/review")
+    @PreAuthorize("hasAuthority('content:chapter:review')")
+    public R<String> review(@PathVariable Long id, @Valid @RequestBody ChapterReviewRequest request) {
+        return R.ok(chapterService.review(id, request));
     }
 }

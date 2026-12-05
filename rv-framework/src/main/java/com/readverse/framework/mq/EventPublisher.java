@@ -1,9 +1,8 @@
 package com.readverse.framework.mq;
 
 /**
- * 事件发布统一抽象：业务只依赖此接口发布领域事件。
- * 本地事件总线与 RabbitMQ 两个实现按 rv.mq.enabled 配置互斥装配，
- * 业务代码零改动即可切换传输方式。
+ * 事件发布统一抽象：业务只依赖此接口发布领域事件，不感知传输方式。
+ * 唯一实现 FallbackEventPublisher——RabbitMQ 主通道 + 本地事件总线自动降级兜底。
  */
 public interface EventPublisher {
 

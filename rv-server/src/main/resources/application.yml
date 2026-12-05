@@ -33,6 +33,10 @@ spring:
     port: 5672
     username: rv
     password: 123456
+    # 建连超时压到秒级：本地降级兜底的前提（覆盖建连阶段，broker 假死仍受 channel RPC 超时约束）
+    connection-timeout: 1000ms
+    # 未路由消息触发 returns 回调（ERROR 日志），配合 RabbitConfig 中 RabbitTemplate bean 的 mandatory=true
+    publisher-returns: true
   servlet:
     multipart:
       max-file-size: 10MB
@@ -85,8 +89,6 @@ rv:
     null-ttl-seconds: 120
     bloom-enabled: true
   rate-limit:
-    enabled: true
-  mq:
     enabled: true
   scheduler:
     enabled: true

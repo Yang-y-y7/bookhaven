@@ -16,7 +16,24 @@ export const chapterApi = {
   create: (data: any) => http.post('/admin/chapters', data) as Promise<any>,
   update: (id: string, data: any) => http.put(`/admin/chapters/${id}`, data) as Promise<any>,
   remove: (id: string) => http.delete(`/admin/chapters/${id}`) as Promise<any>,
-  publish: (id: string) => http.put(`/admin/chapters/${id}/publish`) as Promise<any>
+  publish: (id: string) => http.put(`/admin/chapters/${id}/publish`) as Promise<any>,
+  review: (id: string, data: { action: string; remark?: string }) =>
+    http.put(`/admin/chapters/${id}/review`, data) as Promise<any>
+}
+
+export const auditLogApi = {
+  page: (params: any) => http.get('/admin/audit-logs', { params }) as Promise<any>
+}
+
+export const commentAdminApi = {
+  page: (params: any) => http.get('/admin/comments', { params }) as Promise<any>,
+  hide: (id: string) => http.put(`/admin/comments/${id}/hide`) as Promise<any>,
+  restore: (id: string) => http.put(`/admin/comments/${id}/restore`) as Promise<any>,
+  remove: (id: string) => http.delete(`/admin/comments/${id}`) as Promise<any>
+}
+
+export const contentSecurityApi = {
+  stats: () => http.get('/admin/content-security/stats') as Promise<any>
 }
 
 export const authorApi = {
@@ -34,6 +51,14 @@ export const categoryApi = {
   create: (data: any) => http.post('/admin/categories', data) as Promise<any>,
   update: (id: string, data: any) => http.put(`/admin/categories/${id}`, data) as Promise<any>,
   remove: (id: string) => http.delete(`/admin/categories/${id}`) as Promise<any>
+}
+
+export const sensitiveWordApi = {
+  page: (params: any) => http.get('/admin/sensitive-words', { params }) as Promise<any>,
+  add: (word: string) => http.post('/admin/sensitive-words', { word }) as Promise<any>,
+  addBatch: (words: string[]) => http.post('/admin/sensitive-words/batch', { words }) as Promise<any>,
+  update: (id: string, enabled: number) => http.put(`/admin/sensitive-words/${id}`, { enabled }) as Promise<any>,
+  remove: (id: string) => http.delete(`/admin/sensitive-words/${id}`) as Promise<any>
 }
 
 export const uploadApi = {

@@ -52,6 +52,34 @@
       </div>
     </div>
 
+    <div class="panel table-panel" style="margin-top: 18px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px 4px;">
+        <div>
+          <h3 style="margin:0;font-size:15px;">内容安全</h3>
+          <div class="cell-sub">机审拦截 / 待复核 / 复核结果 / 敏感词库</div>
+        </div>
+        <el-button text type="primary" @click="$router.push('/content/chapters')">去复核 →</el-button>
+      </div>
+      <div class="stat-grid" style="padding:8px 14px 14px;grid-template-columns: repeat(4, minmax(0, 1fr));">
+        <div class="stat-card-inline">
+          <div class="stat-label">今日拦截</div>
+          <div class="stat-value">{{ security.todayBlocked }}</div>
+        </div>
+        <div class="stat-card-inline">
+          <div class="stat-label">待复核章节</div>
+          <div class="stat-value">{{ security.pendingReview }}</div>
+        </div>
+        <div class="stat-card-inline">
+          <div class="stat-label">复核放行 / 驳回</div>
+          <div class="stat-value">{{ security.reviewPassed }} / {{ security.reviewRejected }}</div>
+        </div>
+        <div class="stat-card-inline">
+          <div class="stat-label">词库规模（启用/全部）</div>
+          <div class="stat-value">{{ security.wordEnabled }} / {{ security.wordTotal }}</div>
+        </div>
+      </div>
+    </div>
+
     <div class="chart-grid">
       <div class="panel chart-panel">
         <h3>新增书籍趋势</h3>
@@ -107,10 +135,13 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import * as echarts from 'echarts'
 import { Refresh } from '@element-plus/icons-vue'
 import { dashboardApi } from '../api/system'
-import { bookApi } from '../api/content'
+import { bookApi, contentSecurityApi } from '../api/content'
 
 const summary = reactive<any>({
   books: 0, chapters: 0, users: 0, todayReads: 0, pendingTasks: 0, crawlSuccessRate: 0
+})
+const security = reactive<any>({
+  todayBlocked: 0, pendingReview: 0, reviewPassed: 0, reviewRejected: 0, wordTotal: 0, wordEnabled: 0
 })
 const recentBooks = ref<any[]>([])
 const bookChartRef = ref<HTMLDivElement>()
@@ -171,6 +202,9 @@ async function loadAll() {
     ])
     Object.assign(summary, s)
     recentBooks.value = books.records || []
+    contentSecurityApi.stats().then((stats: any) => Object.assign(security, stats)).catch(() => {
+      // stats is non-critical
+    })
     await nextTick()
     if (bookChartRef.value) {
       bookChart = bookChart || echarts.init(bookChartRef.value)
@@ -200,3 +234,14 @@ onBeforeUnmount(() => {
   readChart?.dispose()
 })
 </script>
+
+<style scoped>
+.stat-card-inline {
+  background: #faf6f2;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+.stat-card-inline .stat-value {
+  font-size: 20px;
+}
+</style>

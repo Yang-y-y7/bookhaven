@@ -37,7 +37,11 @@ public enum ErrorCode {
     /** 当日重复签到 */
     SIGN_IN_DUPLICATED(60003, "今天已经签到过了"),
     /** 兑换商品库存不足 */
-    EXCHANGE_OUT_OF_STOCK(60004, "商品库存不足");
+    EXCHANGE_OUT_OF_STOCK(60004, "商品库存不足"),
+    /** 审核动作与当前状态不匹配（如对非待复核章节执行复核） */
+    AUDIT_STATE_ILLEGAL(60005, "当前状态不允许该审核操作"),
+    /** 内容命中敏感词（评论/书籍元数据拒绝场景，文案通用化不透出命中词） */
+    SENSITIVE_WORD_HIT(60006, "内容包含敏感词，无法发布");
 
     private final int code;
     private final String message;

@@ -29,13 +29,18 @@ spring:
     port: ${SPRING_RABBITMQ_PORT:5672}
     username: ${SPRING_RABBITMQ_USERNAME:rv}
     password: ${SPRING_RABBITMQ_PASSWORD:rv123456}
+    # 建连超时压到秒级：本地降级兜底的前提（覆盖建连阶段，broker 假死仍受 channel RPC 超时约束）
+    connection-timeout: 1000ms
+    # 未路由消息触发 returns 回调（ERROR 日志），配合 RabbitTemplate bean 上的 mandatory=true
+    publisher-returns: true
 
 management:
   health:
     redis:
       enabled: false
     rabbit:
-      enabled: ${RV_MQ_ENABLED:false}
+      # Rabbit 是可选通道（降级兜底架构），不作健康硬指标
+      enabled: false
 
 rv:
   redis:
@@ -50,8 +55,6 @@ rv:
     bloom-enabled: true
   rate-limit:
     enabled: true
-  mq:
-    enabled: ${RV_MQ_ENABLED:false}
   scheduler:
     enabled: ${RV_SCHEDULER_ENABLED:false}
   upload-path: /app/uploads/

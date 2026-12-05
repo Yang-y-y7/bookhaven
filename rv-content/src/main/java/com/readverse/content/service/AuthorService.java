@@ -6,21 +6,28 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.readverse.common.exception.BizException;
 import com.readverse.common.exception.ErrorCode;
 import com.readverse.common.result.PageResult;
+import com.readverse.content.constant.AuthorStatus;
 import com.readverse.content.dto.AuthorSaveRequest;
 import com.readverse.content.dto.AuditRequest;
 import com.readverse.content.entity.ContentAuthor;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.mapper.ContentAuthorMapper;
 import com.readverse.content.mapper.ContentBookMapper;
+import com.readverse.framework.mq.DomainEvent;
+import com.readverse.framework.mq.EventPublisher;
+import com.readverse.framework.mq.EventTypes;
+import com.readverse.framework.security.LoginUser;
+import com.readverse.framework.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 
 /**
- * 作者服务：作者 CRUD、审核状态流转、作品数冗余字段维护。
+ * 作者服务：作者 CRUD、审核状态流转、作品数冗余字段维护、审核通知与历史。
  */
 @Service
 @RequiredArgsConstructor
@@ -28,6 +35,8 @@ public class AuthorService {
 
     private final ContentAuthorMapper authorMapper;
     private final ContentBookMapper bookMapper;
+    private final AuditLogService auditLogService;
+    private final EventPublisher eventPublisher;
 
     /** 管理端作者分页：关键词/状态过滤。 */
     public PageResult<ContentAuthor> page(long current, long size, String keyword, String status) {
@@ -63,7 +72,7 @@ public class AuthorService {
         author.setAvatar(request.avatar());
         author.setIntro(request.intro());
         // 管理端创建的作者默认免审核；采集模块自动建档同样置 APPROVED
-        author.setStatus("APPROVED");
+        author.setStatus(AuthorStatus.APPROVED);
         author.setBookCount(0);
         author.setDeleted(0);
         authorMapper.insert(author);
@@ -91,13 +100,38 @@ public class AuthorService {
         authorMapper.deleteById(id);
     }
 
-    /** 审核作者：流转状态并落审核备注。 */
+    /** 审核作者：状态白名单校验 → 落库 → 历史留痕（PASS/REJECT）→ 发审核结果事件通知 ADMIN（排除操作人）。 */
     @Transactional
     public void audit(Long id, AuditRequest request) {
         ContentAuthor author = get(id);
-        author.setStatus(request.status());
+        // 状态白名单校验：防任意字符串落库（旧行为无校验）
+        String status = request.status();
+        if (!AuthorStatus.APPROVED.equals(status) && !AuthorStatus.REJECTED.equals(status)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "审核状态不合法");
+        }
+        String fromStatus = author.getStatus();
+        author.setStatus(status);
         author.setAuditRemark(request.remark());
         authorMapper.updateById(author);
+        Long operatorId = SecurityUtils.getUserIdOrNull();
+        String operatorNickname = "";
+        LoginUser loginUser = SecurityUtils.getLoginUserOrNull();
+        if (loginUser != null) {
+            operatorNickname = loginUser.getNickname();
+        }
+        boolean passed = AuthorStatus.APPROVED.equals(status);
+        // 历史留痕：作者审核保留单级信任通道，动作记 PASS / REJECT
+        auditLogService.record(AuditLogService.BIZ_AUTHOR, id,
+                passed ? "PASS" : "REJECT", operatorId, fromStatus, status, request.remark());
+        // 审核结果事件 → ADMIN 全员通知（排除操作人）
+        eventPublisher.publish(DomainEvent.of(
+                passed ? EventTypes.AUTHOR_AUDIT_PASSED : EventTypes.AUTHOR_AUDIT_REJECTED,
+                id,
+                Map.of("authorId", id,
+                        "name", author.getName() == null ? "" : author.getName(),
+                        "status", status,
+                        "operatorId", operatorId == null ? 0L : operatorId,
+                        "operatorNickname", operatorNickname == null ? "" : operatorNickname)));
     }
 
     /** 重算作者作品数冗余字段（只统计未删除书籍），书籍增删后调用。 */

@@ -3,11 +3,13 @@ package com.readverse;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @MapperScan("com.readverse.**.mapper")
 @EnableScheduling
+@EnableAsync
 public class ReadVerseApplication {
 
     public static void main(String[] args) {

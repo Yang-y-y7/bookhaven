@@ -2,7 +2,6 @@ package com.readverse.content.controller.admin;
 
 import com.readverse.common.result.PageResult;
 import com.readverse.common.result.R;
-import com.readverse.content.dto.AuditRequest;
 import com.readverse.content.dto.BookSaveRequest;
 import com.readverse.content.entity.ContentBook;
 import com.readverse.content.service.BookService;
@@ -85,15 +84,6 @@ public class AdminBookController {
     @PreAuthorize("hasAuthority('content:book:publish')")
     public R<Void> unpublish(@PathVariable Long id) {
         bookService.unpublish(id);
-        return R.ok();
-    }
-
-    /** 审核：结果落库并发布领域事件，rv-system 异步生成站内通知。 */
-    @PutMapping("/{id}/audit")
-    @PreAuthorize("hasAuthority('content:book:audit')")
-    public R<Void> audit(@PathVariable Long id, @Valid @RequestBody AuditRequest request) {
-        // 状态值合法性由 Service 内 status 映射决定事件类型
-        bookService.audit(id, request.status());
         return R.ok();
     }
 }
