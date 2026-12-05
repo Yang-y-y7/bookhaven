@@ -152,7 +152,7 @@ node tools/e2e/verify.mjs
 | 评论拒绝留痕 | `POST /api/portal/comments` 命中词 → `GET /api/admin/audit-logs?bizType=COMMENT` | 400 + `REJECTED` 记录（`biz_id=0`，remark 含摘要）——自动化覆盖 |
 | 章节编辑守卫 | `PUT /api/admin/chapters/{id}` 分别编辑 PENDING_REVIEW / DRAFT / PUBLISHED | 只有 PUBLISHED 保持发布，其余保持原状态——自动化覆盖 |
 | 权限码覆盖 | `PermissionSeedCoverageTest` | `@PreAuthorize` 用到的权限码全部登记在 `PermissionSeeds` |
-| 全新库首启（当前版本） | 空库启动 → 连续启动两次 → 管理端菜单与登录权限数 | **待验证**（Docker 未运行）：预期权限 67 个（原 57 + 新增 10），`menu:content:comments` 与 `menu:content:sensitive-words` 可见 |
+| 全新库首启（当前版本） | 空库启动 → 连续启动两次 → 管理端菜单与登录权限数 | **待验证**（Docker 未运行）：预期权限 66 个（17 个菜单 + 49 个按钮；§0 的 57 含已删除的 `content:book:audit`），`menu:content:comments` 与 `menu:content:sensitive-words` 可见 |
 
 > 全新库首启必须在**空库**上验证：老库会走 `ensureAuditPermissions` 补丁，掩盖全量种子的缺口——本轮权限 P1 正是这样漏掉的。
 
