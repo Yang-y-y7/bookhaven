@@ -34,6 +34,11 @@ tools/e2e/.tmp/
 .trae-cn/
 .screenshots/
 
+# ---------- 本地设计/产品文档（仅工作区保留，不进仓库） ----------
+DESIGN.md
+PRODUCT.md
+CODING_STANDARDS.md
+
 # ---------- Secrets & editor ----------
 .env
 .env.*
