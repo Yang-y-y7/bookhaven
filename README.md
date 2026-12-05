@@ -2,8 +2,7 @@
 
 > 从 0 到 1 构建的全栈阅读社区：**Spring Boot 3 + Vue 3 + MySQL + Redis**。
 > 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性与幂等、权益付费墙、书源同步状态机、DFA 内容机审」这些后端高频面试题，落成真实可运行的业务代码。
-
-![管理后台](docs/screenshots/admin-dashboard.png)
+> 双端共用一套「书评版」设计系统（[DESIGN.md](DESIGN.md)）：米白报纸、暖黑油墨、砖红是唯一的信号色。
 
 **在线演示（Docker Desktop）**
 
@@ -27,6 +26,7 @@
 | 8 | **分布式锁** | Redisson | 评分聚合、榜单更新等并发敏感写操作串行化 |
 | 9 | **内容安全流水线** | DFA 敏感词（最长匹配 + 归一化 + 干扰符跳过） | 章节命中转待复核、评论命中直接拒绝（文案不回显命中词）、采集整书前置扫描；词库热更新；审核历史只记异常与人工动作 |
 | 10 | **付费墙不被缓存旁路** | 缓存命中后仍做权益鉴权 | `canReadVip(bookId, chapterId)` 让 L1/L2 命中与 DB 回源共用同一谓词；无权益抛 `60001`，阅读页就地弹解锁面板（单章 / 整书），解锁后原地重载正文 |
+| 11 | **双端统一设计系统** | 「书评版」报纸视觉，token 化落地 | 双端 `style.css` 共用 OKLCH 双色式令牌：砖红唯一信号色、全站直角、发丝线/重墨线标尺、三轨字体；门户另有夜版报纸色式与阅读器三档纸面 |
 
 ---
 
@@ -67,6 +67,7 @@ flowchart LR
 | 数据库 | MySQL 8.0，`schema.sql` 自动建表 + Java 种子数据 |
 | 消息 | RabbitMQ 主通道 + 本地事件总线自动降级（`FallbackEventPublisher`，无模式开关） |
 | 前端 | Vue 3.5、Vite 5.4、TypeScript、Element Plus 2.9、Pinia、ECharts |
+| 设计系统 | 「书评版」The Broadsheet（[DESIGN.md](DESIGN.md)）：OKLCH 色彩令牌 + 三轨字体，双端 `style.css` 同源 |
 | 文档 / 质量 | SpringDoc OpenAPI 2.8、JUnit 5、AssertJ、MockMvc + H2 集成测试、Playwright 验收、GitHub Actions CI |
 
 ---
@@ -85,7 +86,9 @@ bookhaven/
 ├── web-portal       # 读者门户（Vue 3 + Element Plus）
 ├── deploy           # docker-compose + MySQL 初始化脚本
 ├── docs             # 实施计划、验证记录、编码标准、截图
-└── tools/e2e        # Playwright 验收脚本（不参与构建）
+├── tools/e2e        # Playwright 验收脚本（不参与构建）
+├── DESIGN.md        # 双端锁定设计基准（书评版 token / 版式 / 组件语言）
+└── PRODUCT.md       # 产品定义（用户、定位、能力与硬约束）
 ```
 
 ---
@@ -190,6 +193,17 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 - 权益：`reader_entitlement` 按 `(user, targetType, targetId)` 唯一，重复购买转**续期叠加**（在原到期日上加 `rv.points.entitlement-days`，默认 7 天）；章节/整书券不传 `targetId` 直接 `40000`，不静默白扣积分。
 - 对账：`POST /api/admin/points/reconcile` 用一条 `LEFT JOIN + GROUP BY + HAVING` 聚合 SQL 检出差异（原为逐用户 N+1），`/reconcile/fix` 按流水求和改写余额并留 `RECONCILE_FIX` 流水；每日 03:10 定时巡检（错开采集 03:30）**只检测告警、不自动修正**。
 
+### 前端设计系统（书评版）
+
+- 基准文件 [DESIGN.md](DESIGN.md)：把 Hallmark 的 Newsprint（报纸书评版）主题翻译到中文语境。双端 `style.css` 共用一套 OKLCH 令牌——报纸米白 `--color-paper`、暖黑油墨 `--color-ink`、发丝线 `--color-rule`、砖红 `--color-accent`；**砖红是唯一信号色**（链接、当前态、主按钮、榜单第一名），禁止第二强调色、渐变光晕与悬浮投影。
+- 版式：全站圆角 0（状态胶囊 `999px` 为唯一例外）；区块之间 2px 重墨线、行之间 1px 发丝线；容器上限 1200px，宽屏只长留白；列表即版面——书单/章节/评论走行式列表而非卡片海；数字用 `tabular-nums` 粗体大号。
+- 字体三轨：标题 Zilla Slab + 宋体，正文 Spectral + 宋体（`justify` + 段首缩进），操作文字 Libre Franklin + 黑体（无衬线）；拉丁三族经 Google Fonts `display=swap` 引入，加载失败整栈回落 Georgia/宋体，不打包中文 web font。
+- Element Plus 走变量对齐：覆盖 `--el-color-primary / --el-border-radius-base / --el-font-family` 等，再对 `el-table`（表头重墨线）、`el-button`（直角/描边）、`el-dialog`（纸面板）、`el-pagination` 做报纸化覆盖，后台不出现默认蓝与圆角。
+- 夜间档（仅门户）：`html[data-theme="night"]` 的「夜版报纸」色式，选择存 `localStorage: bh-theme`，`index.html` 内联脚本在首屏渲染前恢复主题，避免夜读用户先闪一屏白纸。
+- 阅读器：`/read` 路由下报头与页脚整体不渲染，只剩正文纸面（栏宽 38em、17px / 行距 2.1 / 段首缩进 2em / 两端对齐）；纸面另有 纸张 / 护眼 / 夜间 三档，与全站夜间档互不干扰。
+- 可达性与手感：`:focus-visible` 焦点环、`prefers-reduced-motion` 全局回退、动效只动 `opacity/transform`（0.15–0.2s）；浅色正文对比度 6.03:1、夜版 5.24:1（AA 正文达标）；危险操作确认框关闭自动聚焦（`src/utils/confirm.ts`），回车不会误触发删除。
+- 口径统一：门户数字收敛到 `src/utils/format.ts`（≥1 万折「x.xw」，其余千分位）；商品 `configJson` 的 note 安全解析，脏数据不渲染 JSON 原文；后台看板 ECharts 用色由设计 token 换算成 rgb，不写死十六进制。
+
 ---
 
 ## 📡 主要接口
@@ -229,9 +243,10 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 | GET | `/api/admin/dashboard/*` | 运营看板 |
 | GET/POST/PUT/DELETE | `/api/admin/books` | 书籍管理 |
 | PUT | `/api/admin/books/{id}/publish` | 上下架 |
-| GET/POST/PUT/DELETE | `/api/admin/chapters` | 章节 |
+| GET/POST/PUT/DELETE | `/api/admin/chapters` | 章节（列表支持 `bookId` + `status` 过滤，如待复核 `PENDING_REVIEW`） |
+| PUT | `/api/admin/chapters/{id}/publish` | 发布（仅草稿可发） |
 | PUT | `/api/admin/chapters/{id}/review` | 章节复核（通过 / 驳回） |
-| GET/PUT/DELETE | `/api/admin/comments` | 评论治理（隐藏 / 恢复 / 删除） |
+| GET/PUT/DELETE | `/api/admin/comments` | 评论治理（列表附用户昵称与所属书名；隐藏 / 恢复 / 删除） |
 | GET/POST/PUT/DELETE | `/api/admin/sensitive-words` | 敏感词库（含批量导入、启停） |
 | GET | `/api/admin/audit-logs` | 审核历史 |
 | GET | `/api/admin/content-security/stats` | 内容安全看板 |
@@ -251,11 +266,15 @@ docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 
 ---
 
-## ✅ 验证与截图
+## ✅ 验证
 
 ```bash
 # 后端测试（H2 内存库，不需要 MySQL/Redis/Rabbit）——当前 82 用例
 mvn -B test
+
+# 双端前端构建（各自目录执行）
+cd web-admin && npm run build
+cd web-portal && npm run build
 
 # 健康检查
 curl http://localhost:18080/actuator/health
@@ -272,22 +291,14 @@ node tools/e2e/verify-points.mjs
 
 实测数据、接口验证与构建记录见 [docs/verification.md](docs/verification.md)；内容安全链路与测试 seam 的判断性规则见 [docs/coding-standards.md](docs/coding-standards.md)。CI（`.github/workflows/ci.yml`）在每次推送与 PR 上跑 `mvn -B test` 与两端前端构建。
 
-| 截图 | 说明 |
-|---|---|
-| ![管理后台](docs/screenshots/admin-dashboard.png) | 数据看板 |
-| ![书籍管理](docs/screenshots/admin-books.png) | 书籍 CRUD 与封面 |
-| ![门户首页](docs/screenshots/portal-home.png) | 阅读社区首页 |
-| ![书详情](docs/screenshots/portal-book-detail.png) | 书籍详情与目录 |
-| ![阅读器](docs/screenshots/portal-reader.png) | 章节阅读器 |
-| ![付费墙](docs/screenshots/e2e-points/portal-paywall-logged.png) | VIP 章节付费墙（无权益拦截） |
-| ![解锁后](docs/screenshots/e2e-points/portal-reader-unlocked.png) | 兑换权益后就地解锁 |
-| ![个人中心](docs/screenshots/portal-profile.png) | 签到、积分、兑换 |
-| ![积分对账](docs/screenshots/e2e-points/admin-points-reconcile.png) | 积分对账与一键修正 |
+> 📷 截图待重拍：`docs/screenshots/` 下现有图片拍摄于「书评版」改版之前，页面已按 [DESIGN.md](DESIGN.md) 重排。复拍时启动整套服务后执行上面两个 Playwright 脚本即可覆盖同名文件。
 
 ---
 
 ## 📚 文档
 
+- [设计系统（书评版 token / 版式 / 组件语言）](DESIGN.md)
+- [产品定义（用户、定位、能力与硬约束）](PRODUCT.md)
 - [项目实施计划（解析 + 8 周路线）](docs/ReadVerse-项目实施计划.md)
 - [编码标准（判断性规则）](docs/coding-standards.md)
 - [积分链路优化（SPEC / 设计 / 变更说明）](docs/积分链路优化/变更说明-积分链路优化.md)

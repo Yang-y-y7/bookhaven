@@ -28,6 +28,12 @@ tools/*
 tools/e2e/node_modules/
 tools/e2e/.tmp/
 
+# ---------- 设计/评审工具本地状态（截图、评审缓存不入库） ----------
+.hallmark/
+.impeccable/
+.trae-cn/
+.screenshots/
+
 # ---------- Secrets & editor ----------
 .env
 .env.*
