@@ -65,7 +65,8 @@ public abstract class ApiTestBase {
     /** 清理顺序无外键约束依赖，按"子表在前"排列便于阅读。 */
     private static final List<String> TABLES = List.of(
             "book_comment", "content_audit_log", "content_sensitive_word",
-            "content_chapter", "content_book", "sys_user",
+            "stat_book_click_daily",
+            "content_chapter", "content_book", "content_author", "content_category", "sys_user",
             // 积分域 + 通知链路（对账告警验收需要真实写通知）
             "sys_notify", "sys_user_role", "sys_role",
             "reader_entitlement", "points_exchange_order", "points_goods",

@@ -3,8 +3,9 @@ package com.readverse.content.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.readverse.content.constant.BookStatus;
 import com.readverse.content.entity.ContentBook;
+import com.readverse.content.mapper.BookClickScore;
 import com.readverse.content.mapper.ContentBookMapper;
-import com.readverse.content.vo.BookCardVO;
+import com.readverse.content.mapper.StatBookClickMapper;
 import com.readverse.content.vo.RankItemVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,58 +14,145 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * 排行榜服务：基于 Redis ZSet 的点击量排行（总榜 / 7 日 / 30 日）。
+ * 排行榜服务：Redis 只存「从 MySQL 事实重建出来的派生榜单」。
  *
- * <p>设计要点：
- * <ul>
- *   <li>点击事件双写：当日榜（按天分 key，40 天过期自动滚动清理）+ 总榜；</li>
- *   <li>周期榜用 ZUNIONSTORE 把最近 N 个日榜聚合到临时 key，缓存 5 分钟
- *       避免每次请求都做聚合运算；</li>
- *   <li>Redis 不可用时降级为按 visit_count 字段的 DB 排序查询。</li>
- * </ul>
+ * <p>边界：MySQL 是唯一权威事实（累计访问量、按日点击事实），Redis 里三把 ZSet 与三把版本 key
+ * 都可以整批丢弃重建。判定标准：删掉全部 {@code rv:rank:book:*} 后，读请求立刻返回完整榜单
+ * （走库），并在一个重建周期内恢复缓存路径。
+ *
+ * <p>读侧只信任「确实成功重建过」的榜（版本 key 存在）；写入侧由
+ * {@link RankRebuildService} 用一条 Lua 脚本原子完成版本校验、替数、裁剪与版本递增。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RankService {
 
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
-    /** 总榜 ZSet key */
-    private static final String TOTAL_KEY = "rv:rank:click:total";
-    /** 日榜 key 前缀：rv:rank:click:{yyyyMMdd} */
-    private static final String DAILY_PREFIX = "rv:rank:click:";
+    /** 榜单类型归一化：all / 7d / 30d，非法值与大小写回落总榜。全仓只允许这一处解释 type。 */
+    public static String normalize(String type) {
+        if (type == null) {
+            return "all";
+        }
+        // trim + 小写后再判定：type=ALL / " 7d" 这类输入不应各自落在不同 key 上
+        String lower = type.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (lower) {
+            case "all", "7d", "30d" -> lower;
+            default -> "all";
+        };
+    }
+
+    /** 限流分桶 key：与榜单读口径同源（非法值与大小写回落总榜），变体输入不各自成桶。 */
+    public static String rateBucketOf(String type) {
+        return "rank:" + normalize(type);
+    }
+
+    /** 榜单 ZSet key 由归一化后的类型派生。 */
+    public static String rankKeyOf(String normalized) {
+        return "rv:rank:book:" + normalized;
+    }
+
+    /** 版本 key 由归一化后的类型派生（必须与 rankKeyOf 同源）。 */
+    public static String revKeyOf(String normalized) {
+        return "rv:rank:book:rev:" + normalized;
+    }
+
+    /**
+     * 窗口榜的统计起点：含今天在内共 N 天（7 日 → 今天减 6，30 日 → 今天减 29）。
+     * 总榜没有窗口，返回 null。重建取数与降级查询必须共用本方法，否则两条路径统计天数不一致。
+     */
+    public static LocalDate windowStart(String normalized, LocalDate today) {
+        return switch (normalized) {
+            case "7d" -> today.minusDays(6);
+            case "30d" -> today.minusDays(29);
+            default -> null;
+        };
+    }
+
+    /** 榜单候选：按分数倒序的 (书 ID, 分数)。 */
+    public record RankCandidate(Long bookId, double score) {
+    }
+
+    /** 编排名次后的条目：rank 为最终展示名次（跳过者不占位）。 */
+    public record RankedItem(int rank, Long bookId, double score) {
+    }
+
+    /**
+     * 候选筛选与名次编排：跳过书不存在或非上架的候选，名次连续不留空洞。
+     * 纯函数，供 Redis 分支与降级分支共用以保证两条路径过滤口径一致。
+     */
+    public static List<RankedItem> rank(List<RankCandidate> ordered, Map<Long, ContentBook> books) {
+        List<RankedItem> result = new ArrayList<>();
+        int rank = 1;
+        for (RankCandidate candidate : ordered) {
+            ContentBook book = books.get(candidate.bookId());
+            if (book == null || !BookStatus.ON_SHELF.equals(book.getStatus())) {
+                continue;
+            }
+            result.add(new RankedItem(rank++, candidate.bookId(), candidate.score()));
+        }
+        return result;
+    }
+
+    /**
+     * 总榜取数：仅上架、未删除、访问量大于 0，按累计访问量倒序截断。
+     * 重建与降级共用本方法——「口径必须一致」由共用保证，不靠两处复制维持。
+     */
+    public static List<ContentBook> selectTotalCandidates(ContentBookMapper bookMapper, int limit) {
+        return bookMapper.selectList(Wrappers.<ContentBook>lambdaQuery()
+                .eq(ContentBook::getStatus, BookStatus.ON_SHELF)
+                .eq(ContentBook::getDeleted, 0)
+                .gt(ContentBook::getVisitCount, 0)
+                .orderByDesc(ContentBook::getVisitCount)
+                .last("limit " + limit));
+    }
+
+    /** 书籍实体 → 榜单候选：累计访问量即分数。 */
+    public static List<RankCandidate> candidatesFromBooks(List<ContentBook> books) {
+        return books.stream()
+                .map(b -> new RankCandidate(b.getId(),
+                        b.getVisitCount() == null ? 0 : b.getVisitCount().doubleValue()))
+                .toList();
+    }
+
+    /** 日点击聚合 → 榜单候选：区间点击之和即分数（投影 score 为 Double，与 RankCandidate 同形免二次转换）。 */
+    public static List<RankCandidate> candidatesFromScores(List<BookClickScore> scores) {
+        return scores.stream()
+                .map(s -> new RankCandidate(s.bookId(), s.score() == null ? 0 : s.score()))
+                .toList();
+    }
 
     private final StringRedisTemplate redis;
     private final ContentBookMapper bookMapper;
+    private final StatBookClickMapper clickMapper;
     private final BookAssembler assembler;
 
     @Value("${rv.redis.enabled:true}")
     private boolean redisEnabled;
 
-    /** 记录一次书籍点击：日榜与总榜各 +1，失败静默不影响主流程。 */
+    /**
+     * 记录一次书籍点击：三把榜 key 各 +1，供两次重建之间的实时性。
+     *
+     * <p>只是增量视图，不是事实——它会被下一轮重建的整批替数覆盖，所以丢了也不影响正确性。
+     * 跨天边界与 7 日窗口的单向漂移（ZSet 只加不减）上界为一个重建周期，由重建归位。
+     */
     public void recordClick(Long bookId) {
         if (bookId == null) {
             return;
         }
-        // 日榜按天分 key，天然滚动；ZSet member 是书籍 ID、score 是点击数
-        String dailyKey = DAILY_PREFIX + LocalDate.now().format(DAY);
         try {
             // ZINCRBY 原子自增，并发点击不丢计数
-            redis.opsForZSet().incrementScore(dailyKey, String.valueOf(bookId), 1);
-            redis.opsForZSet().incrementScore(TOTAL_KEY, String.valueOf(bookId), 1);
-            // 日榜 40 天过期：周期榜最多聚合 30 天，留 10 天余量
-            redis.expire(dailyKey, Duration.ofDays(40));
+            String member = String.valueOf(bookId);
+            redis.opsForZSet().incrementScore(rankKeyOf("all"), member, 1);
+            redis.opsForZSet().incrementScore(rankKeyOf("7d"), member, 1);
+            redis.opsForZSet().incrementScore(rankKeyOf("30d"), member, 1);
         } catch (Exception e) {
             // 排行榜属可降级功能，Redis 故障不影响阅读主流程
             log.debug("Record rank click failed: {}", e.getMessage());
@@ -72,98 +160,90 @@ public class RankService {
     }
 
     /**
-     * 查询排行：type=all 走总榜，7d/30d 聚合日榜；Redis 失败降级 DB 查询。
+     * 查询排行：先试缓存（仅当该榜重建过），否则回落同口径的库查询。
      *
-     * @param type  all / 7d / 30d
+     * @param type  all / 7d / 30d（非法值与大小写回落总榜）
      * @param limit 返回条数（1~50）
      */
     public List<RankItemVO> top(String type, int limit) {
         int size = Math.min(50, Math.max(1, limit));
-        String normalized = type == null ? "all" : type.toLowerCase();
-        if (redisEnabled) {
-            try {
-                String key = rankKey(normalized);
-                if (key != null) {
-                    return fromZset(key, size);
-                }
-            } catch (Exception e) {
-                // Redis 异常降级为 visit_count 字段 DB 排序，牺牲实时性保可用
-                log.warn("Read rank from Redis failed, fallback to DB: {}", e.getMessage());
-            }
-        }
-        List<ContentBook> books = bookMapper.selectList(Wrappers.<ContentBook>lambdaQuery()
-                .eq(ContentBook::getStatus, BookStatus.ON_SHELF)
-                .orderByDesc(ContentBook::getVisitCount)
-                .last("limit " + size));
-        List<RankItemVO> result = new ArrayList<>();
-        int rank = 1;
-        for (ContentBook book : books) {
-            result.add(new RankItemVO(rank++, assembler.toCard(book), book.getVisitCount() == null ? 0 : book.getVisitCount()));
-        }
-        return result;
+        return topBoard(normalize(type), size);
     }
 
     /**
-     * 解析周期榜目标 key：聚合结果缓存 5 分钟，命中直接复用，
-     * 避免高频请求反复执行 ZUNIONSTORE。
+     * 缓存优先的读路径。信任条件是「版本 key 存在」而不是「结果非空」：
+     * 有数据无版本等价于这份榜不是重建产物、是实时增量零星拼出来的，必须走库。
      */
-    private String rankKey(String type) {
-        if ("all".equals(type)) {
-            return TOTAL_KEY;
+    private List<RankItemVO> topBoard(String normalized, int size) {
+        if (redisEnabled) {
+            try {
+                if (Boolean.TRUE.equals(redis.hasKey(revKeyOf(normalized)))) {
+                    List<RankItemVO> items = fromBoard(rankKeyOf(normalized), size);
+                    if (!items.isEmpty()) {
+                        return items;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Read rank board from Redis failed, fallback to DB: {}", e.getMessage());
+            }
         }
-        int days = "7d".equals(type) ? 7 : "30d".equals(type) ? 30 : 0;
-        if (days == 0) {
-            return TOTAL_KEY;
-        }
-        // 收集最近 N 天的日榜 key（今天、昨天、……）
-        List<String> keys = new ArrayList<>();
-        for (int i = 0; i < days; i++) {
-            keys.add(DAILY_PREFIX + LocalDate.now().minusDays(i).format(DAY));
-        }
-        // 聚合结果 key 按天区分，跨天后自动重新聚合
-        String dest = "rv:rank:" + type + ":" + LocalDate.now().format(DAY);
-        if (Boolean.TRUE.equals(redis.hasKey(dest))) {
-            // 已有当日聚合结果，直接复用省掉 ZUNIONSTORE 开销
-            return dest;
-        }
-        String first = keys.remove(0);
-        if (keys.isEmpty()) {
-            // 仅一天有数据时无需聚合，直接返回日榜本身
-            return first;
-        }
-        // ZUNIONSTORE 把 N 个日榜 score 求和到临时 key
-        redis.opsForZSet().unionAndStore(first, keys, dest);
-        redis.expire(dest, Duration.ofMinutes(5));
-        return dest;
+        return fromDb(normalized, size);
     }
 
-    /** ZSet 结果转 VO：批量查书籍信息后按 ZSet 排序组装名次。 */
-    private List<RankItemVO> fromZset(String key, int size) {
-        // 按分数倒序取 TopN
-        Set<ZSetOperations.TypedTuple<String>> tuples = redis.opsForZSet().reverseRangeWithScores(key, 0, size - 1);
+    /** 降级查询：总榜按累计访问量、窗口榜按日表区间求和，与 Redis 侧口径一致。 */
+    private List<RankItemVO> fromDb(String normalized, int size) {
+        LocalDate from = windowStart(normalized, LocalDate.now());
+        if (from == null) {
+            return fromDbTotal(size);
+        }
+        List<BookClickScore> scores = clickMapper.selectTopByRange(from, BookStatus.ON_SHELF, size);
+        List<RankCandidate> ordered = candidatesFromScores(scores);
+        Map<Long, ContentBook> books = loadBooks(ordered.stream().map(RankCandidate::bookId).toList());
+        return toVos(rank(ordered, books), books);
+    }
+
+    /** 总榜降级：按累计访问量倒序，与重建口径一致（仅上架、未删除、访问量大于 0）。 */
+    private List<RankItemVO> fromDbTotal(int size) {
+        List<ContentBook> books = selectTotalCandidates(bookMapper, size);
+        List<RankCandidate> ordered = candidatesFromBooks(books);
+        Map<Long, ContentBook> bookMap = toBookMap(books);
+        return toVos(rank(ordered, bookMap), bookMap);
+    }
+
+    /** ZSet 结果转 VO：批量查书籍信息后按分数倒序编排名次（过滤口径由 {@link #rank} 统一）。 */
+    private List<RankItemVO> fromBoard(String key, int size) {
+        Set<ZSetOperations.TypedTuple<String>> tuples =
+                redis.opsForZSet().reverseRangeWithScores(key, 0, size - 1);
         if (tuples == null || tuples.isEmpty()) {
             return List.of();
         }
-        List<Long> ids = tuples.stream().map(t -> Long.valueOf(t.getValue())).toList();
-        // 一次批量查询补齐书籍信息，避免逐名次查库（N+1）
-        Map<Long, ContentBook> bookMap = new HashMap<>();
-        List<ContentBook> books = bookMapper.selectBatchIds(ids);
-        books.forEach(book -> bookMap.put(book.getId(), book));
-        List<RankItemVO> result = new ArrayList<>();
-        int rank = 1;
-        // 按 ZSet 返回顺序（分数倒序）依次编名次
-        for (ZSetOperations.TypedTuple<String> tuple : tuples) {
-            ContentBook book = bookMap.get(Long.valueOf(tuple.getValue()));
-            if (book != null) {
-                result.add(new RankItemVO(rank++, assembler.toCard(book),
-                        tuple.getScore() == null ? 0 : tuple.getScore()));
-            }
-        }
-        return result;
+        List<RankCandidate> ordered = tuples.stream()
+                .map(t -> new RankCandidate(Long.valueOf(t.getValue()),
+                        t.getScore() == null ? 0 : t.getScore()))
+                .toList();
+        Map<Long, ContentBook> books = loadBooks(ordered.stream().map(RankCandidate::bookId).toList());
+        return toVos(rank(ordered, books), books);
     }
 
-    /** 指定榜单的书籍 ID 列表（首页"热门榜单"模块取数用）。 */
-    public List<Long> topIds(String type, int limit) {
-        return top(type, limit).stream().map(item -> item.book().id()).toList();
+    /** 批量补齐书籍信息，避免逐名次查库（N+1）。 */
+    private Map<Long, ContentBook> loadBooks(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return new HashMap<>();
+        }
+        return toBookMap(bookMapper.selectBatchIds(ids));
+    }
+
+    /** 实体列表 → id 索引表（总榜降级与 ZSet 结果装配共用同一建图形状）。 */
+    private static Map<Long, ContentBook> toBookMap(List<ContentBook> books) {
+        Map<Long, ContentBook> bookMap = new HashMap<>();
+        books.forEach(book -> bookMap.put(book.getId(), book));
+        return bookMap;
+    }
+
+    private List<RankItemVO> toVos(List<RankedItem> ranked, Map<Long, ContentBook> books) {
+        return ranked.stream()
+                .map(item -> new RankItemVO(item.rank(), assembler.toCard(books.get(item.bookId())),
+                        item.score()))
+                .toList();
     }
 }

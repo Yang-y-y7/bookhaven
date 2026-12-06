@@ -396,6 +396,19 @@ CREATE TABLE IF NOT EXISTS stat_daily_book (
     UNIQUE KEY uk_stat_book (stat_date, book_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 按日详情页点击事实：热榜 7 日/30 日窗口的可重建数据源。
+-- 与 stat_daily_book.read_count 语义正交（前者是详情页 PV，后者是阅读进度保存触发的阅读行为次数）。
+CREATE TABLE IF NOT EXISTS stat_book_click_daily (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    stat_date DATE NOT NULL,
+    book_id BIGINT NOT NULL,
+    click_count INT NOT NULL DEFAULT 0,
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_stat_click (stat_date, book_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS stat_daily_platform (
     id BIGINT NOT NULL AUTO_INCREMENT,
     stat_date DATE NOT NULL,

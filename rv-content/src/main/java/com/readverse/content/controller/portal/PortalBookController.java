@@ -42,6 +42,8 @@ public class PortalBookController {
 
     /** 首页聚合：分类树 + 新书 + 热书 + 总榜前五，整包走 60s 缓存。 */
     @GetMapping("/home")
+    // 门户首屏入口：整包有 60s 缓存兜底，限流只挡极端刷（同 IP 60 次/秒）
+    @RateLimit(key = "'home'", permits = 60, windowSeconds = 1, dimension = "IP")
     public R<HomeVO> home() {
         return R.ok(bookService.home());
     }
@@ -86,6 +88,10 @@ public class PortalBookController {
 
     /** 排行榜：type=all 总榜 / 7d / 30d 聚合日榜，Redis 故障自动降级 DB。 */
     @GetMapping("/rankings")
+    // 榜单是高频读接口且分维度取数：按 IP + 归一化后的榜单类型分桶（与榜单 key 同源，
+    // 非法值与大小写回落总榜桶而不是各自成桶），防单来源刷榜
+    @RateLimit(key = "T(com.readverse.content.service.RankService).rateBucketOf(#type)",
+            permits = 100, windowSeconds = 1, dimension = "IP")
     public R<List<RankItemVO>> rankings(@RequestParam(defaultValue = "all") String type,
                                         @RequestParam(defaultValue = "10") int limit) {
         return R.ok(rankService.top(type, limit));

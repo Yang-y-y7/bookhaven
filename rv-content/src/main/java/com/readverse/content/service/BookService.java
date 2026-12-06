@@ -13,6 +13,7 @@ import com.readverse.content.entity.ContentChapter;
 import com.readverse.content.mapper.ContentBookMapper;
 import com.readverse.content.mapper.ContentCategoryMapper;
 import com.readverse.content.mapper.ContentChapterMapper;
+import com.readverse.content.mapper.StatBookClickMapper;
 import com.readverse.content.vo.BookCardVO;
 import com.readverse.content.vo.BookDetailVO;
 import com.readverse.content.vo.CategoryVO;
@@ -23,11 +24,13 @@ import com.readverse.framework.cache.TwoLevelCacheService;
 import com.readverse.content.constant.BookStatus;
 import com.readverse.content.constant.ChapterStatus;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -38,6 +41,7 @@ import java.util.List;
  * 任何写操作后统一走 {@link #evict(Long)} 精准失效，避免脏读。
  * 访问量自增与排行榜点击记录失败静默，不影响阅读主流程。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class BookService {
@@ -45,6 +49,7 @@ public class BookService {
     private final ContentBookMapper bookMapper;
     private final ContentChapterMapper chapterMapper;
     private final ContentCategoryMapper categoryMapper;
+    private final StatBookClickMapper clickMapper;
     private final AuthorService authorService;
     private final CategoryService categoryService;
     private final BookAssembler assembler;
@@ -125,20 +130,25 @@ public class BookService {
         return vo;
     }
 
-    /** 门户详情入口：返回缓存详情的同时自增访问量（DB 条件更新）并记录排行榜点击。 */
+    /** 门户详情入口：返回缓存详情的同时记录三条计数（累计访问量、按日点击事实、实时榜单增量）。 */
     public BookDetailVO portalDetail(Long id) {
         // 先走带缓存的详情读取，命中缓存时此行开销极小
         BookDetailVO detail = detail(id, true);
         try {
-            // 访问量用 SQL 自增而非"读改写"，避免并发覆盖计数
+            // 访问量用 SQL 自增而非"读改写"，避免并发覆盖计数；
+            // 同时显式把 update_time 写回原值，压住 DDL 的 ON UPDATE —— 读详情不应推进"最近更新"排序
             bookMapper.update(null, Wrappers.<ContentBook>lambdaUpdate()
                     .eq(ContentBook::getId, id)
-                    .setSql("visit_count = visit_count + 1"));
-        } catch (Exception ignored) {
-            // 计数失败静默：访问量属弱一致指标，不能阻塞阅读主流程
+                    .setSql("visit_count = visit_count + 1, update_time = update_time"));
+            // 按日点击事实：首见插入、已存在则 +1（窗口榜的可重建数据源）
+            clickMapper.upsertClick(LocalDate.now(), id);
+            // 实时榜单增量放在事实写成功之后：事实写失败即跳过，防"Redis 有、事实无"的脏增量
+            rankService.recordClick(id);
+        } catch (Exception e) {
+            // 计数失败静默：三条都是弱一致指标，不能阻塞阅读主流程；
+            // 但事实写（visit_count / 日表）失败必须留痕，否则口径漂移只能靠压测发现
+            log.debug("Detail click counters skipped for book {}: {}", id, e.getMessage());
         }
-        // 点击同步写入 Redis 排行榜（日榜 + 总榜），失败同样静默
-        rankService.recordClick(id);
         return detail;
     }
 

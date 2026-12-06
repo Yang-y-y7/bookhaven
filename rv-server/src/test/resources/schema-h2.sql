@@ -19,6 +19,37 @@ CREATE TABLE IF NOT EXISTS sys_user (
     PRIMARY KEY (id)
 );
 
+-- 作者与分类：书籍详情/卡片组装时按 ID 反查展示名（缺表会让 /portal/books/{id} 直接 500）。
+-- 用例不必预置行——查不到时组装器会兜底「未知作者 / 未分类」，但表必须存在。
+
+CREATE TABLE IF NOT EXISTS content_author (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    avatar VARCHAR(500) DEFAULT NULL,
+    intro VARCHAR(1000) DEFAULT NULL,
+    status VARCHAR(20) DEFAULT NULL,
+    audit_remark VARCHAR(500) DEFAULT NULL,
+    book_count INT NOT NULL DEFAULT 0,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id)
+);
+
+CREATE TABLE IF NOT EXISTS content_category (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    parent_id BIGINT NOT NULL DEFAULT 0,
+    name VARCHAR(50) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    sort INT NOT NULL DEFAULT 0,
+    icon VARCHAR(50) DEFAULT NULL,
+    status INT NOT NULL DEFAULT 1,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_category_code UNIQUE (code)
+);
+
 CREATE TABLE IF NOT EXISTS content_book (
     id BIGINT NOT NULL AUTO_INCREMENT,
     title VARCHAR(200) NOT NULL,
@@ -218,4 +249,19 @@ CREATE TABLE IF NOT EXISTS sys_notify (
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
+);
+
+-- ===== 按日详情页点击事实 =====
+-- 与 stat_daily_* 不同，这张表由详情页链路**直写**（不经事件、不被 EventPublisher mock 绕过），
+-- 所以测试库必须真实建表：缺表时 upsert 抛错会被详情页的 catch 吞掉，测试全绿但一条事实都没写。
+
+CREATE TABLE IF NOT EXISTS stat_book_click_daily (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    stat_date DATE NOT NULL,
+    book_id BIGINT NOT NULL,
+    click_count INT NOT NULL DEFAULT 0,
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_stat_click UNIQUE (stat_date, book_id)
 );
