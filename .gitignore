@@ -38,6 +38,8 @@ tools/e2e/.tmp/
 DESIGN.md
 PRODUCT.md
 CODING_STANDARDS.md
+docs/面试链路讲解稿.md
+docs/链路全景与复杂度排序.md
 
 # ---------- Secrets & editor ----------
 .env
