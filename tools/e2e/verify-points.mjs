@@ -316,8 +316,14 @@ try {
 
   await page.goto(`${PORTAL}/profile`, { waitUntil: 'domcontentloaded' })
   await page.locator('.points-balance').waitFor({ timeout: 10000 })
+  // 余额是异步填充的：元素先以初始值 0 渲染，请求返回后才更新。
+  // 只等元素出现会抢在请求之前读到 0（曾造成稳定的假失败），必须等值。
+  const balanceShown = await until(
+    async () => Number((await page.locator('.points-balance').innerText()).trim()) === state.balanceBefore,
+    10000,
+  )
   const balanceText = (await page.locator('.points-balance').innerText()).trim()
-  check('个人中心显示余额与接口一致', Number(balanceText) === state.balanceBefore, `ui=${balanceText} api=${state.balanceBefore}`)
+  check('个人中心显示余额与接口一致', balanceShown, `ui=${balanceText} api=${state.balanceBefore}`)
 
   const signBtn = page.getByRole('button', { name: /签到/ })
   const alreadySigned = /今天已签到/.test(await signBtn.innerText().catch(() => ''))
