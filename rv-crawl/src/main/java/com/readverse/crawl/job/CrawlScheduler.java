@@ -18,10 +18,11 @@ public class CrawlScheduler {
     private final CrawlService crawlService;
 
     /**
-     * Local fallback for XXL-Job fullSyncJob. Disabled by default; enable with rv.scheduler.enabled=true.
+     * 本地兜底全量同步任务（XXL-Job fullSyncJob 的替代实现，默认关闭，
+     * 通过 rv.scheduler.enabled=true 启用）。每天凌晨 3:30 执行。
+     * 遍历全部启用书源逐个触发全量同步，单源失败不影响其他源。
      */
     @Scheduled(cron = "0 30 3 * * ?")
-    /** 遍历全部启用书源逐个触发全量同步，单源失败不影响其他源。 */
     public void dailyFullSync() {
         for (CrawlSource source : crawlService.sources()) {
             // 只同步启用中的书源，停用源跳过

@@ -33,20 +33,25 @@ public class FallbackEventPublisher implements EventPublisher {
 
     @Override
     public void publish(DomainEvent event) {
+        // 冷却窗口外才尝试 MQ：冷却期内直接本地兜底，不逐条撞超时
         if (cooldownExpired()) {
             try {
                 String routingKey = RabbitConfig.routingKey(event.type());
+                // 主通道：Topic 交换机按事件类型路由
                 rabbitTemplate.convertAndSend(RabbitConfig.EXCHANGE, routingKey, event);
+                // 投递成功即清零失败时间戳，下一条事件继续走 MQ（探测恢复）
                 lastMqFailureAt.set(0);
                 log.info("Published MQ event {} routingKey={}", event.eventId(), routingKey);
                 return;
             } catch (AmqpException e) {
+                // 记录失败时刻开启 30s 冷却，本条事件降级本地总线
                 lastMqFailureAt.set(System.currentTimeMillis());
                 log.warn("MQ publish failed, fallback to local bus: {} {}", event.type(), event.eventId(), e);
             }
         } else {
             log.debug("MQ cooldown active, local publish: {} {}", event.type(), event.eventId());
         }
+        // 兜底通道：本地事件总线（AFTER_COMMIT 监听器消费），通知链路不因 Broker 故障中断
         localPublisher.publishEvent(event);
     }
 

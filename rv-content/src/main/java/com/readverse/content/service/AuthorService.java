@@ -79,6 +79,7 @@ public class AuthorService {
         return author;
     }
 
+    /** 更新作者资料：只覆盖资料字段，status/bookCount 等系统维护字段不受请求影响。 */
     @Transactional
     public ContentAuthor update(Long id, AuthorSaveRequest request) {
         ContentAuthor author = get(id);

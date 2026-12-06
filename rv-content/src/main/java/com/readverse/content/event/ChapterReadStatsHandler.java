@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 
-@Slf4j
 /**
  * 章节阅读统计 Handler：消费 CHAPTER_READ 事件，按天聚合写入书籍日统计与平台日统计表。
 
@@ -18,6 +17,7 @@ import java.time.LocalDate;
  * 统计口径：当日首次记录插入（readCount=1、uniqueReaders=1），后续 readCount 原子累加
  * （ON DUPLICATE KEY UPDATE，消除读改写的唯一键并发冲突）。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ChapterReadStatsHandler {
