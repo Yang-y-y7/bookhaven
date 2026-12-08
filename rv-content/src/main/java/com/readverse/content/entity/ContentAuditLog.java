@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 @Data
 @TableName("content_audit_log")
 public class ContentAuditLog {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
     /** 业务类型：CHAPTER / AUTHOR / COMMENT */
@@ -31,5 +32,6 @@ public class ContentAuditLog {
     private String toStatus;
     /** 备注（章节命中词列表 / 驳回备注 / 评论拒绝内容摘要） */
     private String remark;
+    /** 留痕时间 */
     private LocalDateTime createTime;
 }

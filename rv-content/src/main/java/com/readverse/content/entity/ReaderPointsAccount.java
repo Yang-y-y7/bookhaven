@@ -13,8 +13,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("reader_points_account")
 public class ReaderPointsAccount {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 账户所属用户 ID */
     private Long userId;
     /** 当前余额（投影，可由流水核对） */
     private Integer balance;
@@ -24,6 +26,8 @@ public class ReaderPointsAccount {
     private Integer totalSpent;
     /** 乐观锁版本号 */
     private Integer version;
+    /** 账户创建时间 */
     private LocalDateTime createTime;
+    /** 最近一次积分变动时间 */
     private LocalDateTime updateTime;
 }

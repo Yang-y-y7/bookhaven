@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -36,18 +37,26 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ReadingService {
 
+    // 书架表读写
     private final ReaderBookshelfMapper bookshelfMapper;
+    // 阅读记录表读写
     private final ReaderReadRecordMapper readRecordMapper;
+    // 章节表（校验章节归属）
     private final ContentChapterMapper chapterMapper;
+    // 书籍服务（取书籍实体）
     private final BookService bookService;
+    // 书籍视图组装器（书架卡片）
     private final BookAssembler assembler;
+    // 事件发布器（阅读事件）
     private final EventPublisher eventPublisher;
 
     /** 当前用户书架列表（按最近阅读时间倒序，附书籍卡片与最后阅读章节）。 */
     public List<BookshelfItemVO> bookshelf(Long userId) {
+        // 查用户书架条目，按更新时间倒序
         List<ReaderBookshelf> shelves = bookshelfMapper.selectList(Wrappers.<ReaderBookshelf>lambdaQuery()
                 .eq(ReaderBookshelf::getUserId, userId)
                 .orderByDesc(ReaderBookshelf::getUpdateTime));
+        // 每条书架记录转 VO：书籍卡片 + 最后章节信息
         return shelves.stream().map(shelf -> {
             ContentBook book = bookService.getEntity(shelf.getBookId());
             return new BookshelfItemVO(assembler.toCard(book), shelf.getLastChapterId(),
@@ -59,16 +68,21 @@ public class ReadingService {
      * @throws BizException 书籍未上架 */
     @Transactional
     public void add(Long userId, Long bookId) {
+        // 查书籍实体
         ContentBook book = bookService.getEntity(bookId);
+        // 只允许加入上架书籍
         if (!BookStatus.ON_SHELF.equals(book.getStatus())) {
             throw new BizException(ErrorCode.NOT_FOUND, "书籍未上架");
         }
+        // 查是否已收藏
         Long exists = bookshelfMapper.selectCount(Wrappers.<ReaderBookshelf>lambdaQuery()
                 .eq(ReaderBookshelf::getUserId, userId)
                 .eq(ReaderBookshelf::getBookId, bookId));
+        // 已收藏：幂等返回
         if (exists != null && exists > 0) {
             return;
         }
+        // 构造书架条目并入库
         ReaderBookshelf shelf = new ReaderBookshelf();
         shelf.setUserId(userId);
         shelf.setBookId(bookId);
@@ -78,6 +92,7 @@ public class ReadingService {
     /** 移出书架。 */
     @Transactional
     public void remove(Long userId, Long bookId) {
+        // 按用户+书籍删除书架条目
         bookshelfMapper.delete(Wrappers.<ReaderBookshelf>lambdaQuery()
                 .eq(ReaderBookshelf::getUserId, userId)
                 .eq(ReaderBookshelf::getBookId, bookId));
@@ -85,9 +100,11 @@ public class ReadingService {
 
     /** 查询某本书的阅读进度记录，无记录返回 null。 */
     public ReadRecordVO getRecord(Long userId, Long bookId) {
+        // 按用户+书籍查进度记录
         ReaderReadRecord record = readRecordMapper.selectOne(Wrappers.<ReaderReadRecord>lambdaQuery()
                 .eq(ReaderReadRecord::getUserId, userId)
                 .eq(ReaderReadRecord::getBookId, bookId));
+        // 无记录返回 null
         return record == null ? null : toVO(record);
     }
 
@@ -108,7 +125,9 @@ public class ReadingService {
         ReaderReadRecord record = readRecordMapper.selectOne(Wrappers.<ReaderReadRecord>lambdaQuery()
                 .eq(ReaderReadRecord::getUserId, userId)
                 .eq(ReaderReadRecord::getBookId, request.bookId()));
+        // 进度 null 兜底 0
         BigDecimal progress = request.progress() == null ? BigDecimal.ZERO : request.progress();
+        // 阅读秒数 null 兜底 0
         int readSeconds = request.readSeconds() == null ? 0 : request.readSeconds();
         if (record == null) {
             // 首次上报：插入进度记录
@@ -116,6 +135,7 @@ public class ReadingService {
             record.setUserId(userId);
             record.setBookId(request.bookId());
             record.setChapterId(request.chapterId());
+            // 章节序号缺省取库中真实序号
             record.setChapterNo(request.chapterNo() == null ? chapter.getChapterNo() : request.chapterNo());
             record.setProgress(progress);
             record.setReadSeconds(readSeconds);
@@ -138,6 +158,7 @@ public class ReadingService {
 
     /** 书架"最近阅读"联动更新（不在书架的书自动加入）。 */
     private void updateShelf(Long userId, Long bookId, ContentChapter chapter) {
+        // 查该书是否已在书架
         ReaderBookshelf shelf = bookshelfMapper.selectOne(Wrappers.<ReaderBookshelf>lambdaQuery()
                 .eq(ReaderBookshelf::getUserId, userId)
                 .eq(ReaderBookshelf::getBookId, bookId));

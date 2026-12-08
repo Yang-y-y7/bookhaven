@@ -13,8 +13,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("reader_entitlement")
 public class ReaderEntitlement {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 权益所属用户 ID */
     private Long userId;
     /** 权益对象类型：BOOK / CHAPTER */
     private String targetType;
@@ -26,5 +28,6 @@ public class ReaderEntitlement {
     private LocalDateTime expireTime;
     /** 状态：1=有效 */
     private Integer status;
+    /** 发放时间 */
     private LocalDateTime createTime;
 }

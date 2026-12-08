@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.readverse.common.exception.BizException;
@@ -80,22 +81,31 @@ public class RankRebuildService {
             return rev
             """;
 
+    // Redis 操作模板
     private final StringRedisTemplate redis;
+    // 书籍 Mapper
     private final ContentBookMapper bookMapper;
+    // 点击事实 Mapper
     private final StatBookClickMapper clickMapper;
+    // 分布式锁
     private final DistributedLock lock;
 
+    // 读取 Redis 总开关，默认开启
     @Value("${rv.redis.enabled:true}")
+    // 关闭时启动自愈直接跳过
     private boolean redisEnabled;
 
-    /** 写入 Redis 的条数上限（读侧 limit 上限 50，留 4 倍冗余）。 */
+    // 写入 Redis 的条数上限（读侧 limit 上限 50，留 4 倍冗余）
     @Value("${rv.rank.top-k:200}")
+    // TopK 上限
     private int topK;
 
-    /** 版本 key 的存活时间：长时间没有重建时自然归零，读侧随之回落 DB。 */
+    // 版本 key 的存活时间：长时间没有重建时自然归零，读侧随之回落 DB
     @Value("${rv.rank.revision-ttl-seconds:86400}")
+    // 版本 key TTL（秒）
     private long revisionTtlSeconds;
 
+    // Lua 脚本对象（返回 Long）
     private final DefaultRedisScript<Long> script = new DefaultRedisScript<>(LUA, Long.class);
 
     /**
@@ -105,12 +115,15 @@ public class RankRebuildService {
     @EventListener(ApplicationReadyEvent.class)
     @Async
     public void rebuildOnStartup() {
+        // Redis 关闭：跳过自愈
         if (!redisEnabled) {
             return;
         }
         try {
+            // 执行全量重建
             rebuildAll();
         } catch (Exception e) {
+            // 失败只记日志，不影响应用启动
             log.warn("Startup rank rebuild skipped: {}", e.getMessage());
         }
     }
@@ -121,7 +134,9 @@ public class RankRebuildService {
      */
     public void rebuildAll() {
         try {
+            // wait=0 抢不到锁立即跳过；lease=300s 防扫描超时后锁滞留
             lock.execute("rank:rebuild", 0, 300, () -> {
+                // 依次重建总榜、7 日榜、30 日榜
                 rebuildTotal();
                 rebuildWindow("7d");
                 rebuildWindow("30d");
@@ -138,37 +153,49 @@ public class RankRebuildService {
     private void rebuildTotal() {
         // 期望版本必须在扫描前读取（类 javadoc 第四条不变量），否则过期快照会通过校验覆盖新榜
         String expected = currentRevision("all");
+        // 取候选并转统一形状
         List<RankService.RankCandidate> candidates =
                 RankService.candidatesFromBooks(RankService.selectTotalCandidates(bookMapper, topK));
+        // 原子写入
         writeBoard("all", expected, candidates);
     }
 
     /** 窗口榜：按日点击事实的区间求和，与降级查询共用同一个起点函数与聚合 SQL。 */
     private void rebuildWindow(String normalized) {
+        // 期望版本扫描前读取
         String expected = currentRevision(normalized);
+        // 起点函数与降级路径共用，保证统计天数一致
         LocalDate from = RankService.windowStart(normalized, LocalDate.now());
+        // 从日点击事实取 TopK
         List<BookClickScore> scores = clickMapper.selectTopByRange(from, BookStatus.ON_SHELF, topK);
+        // 投影为候选并原子写入
         writeBoard(normalized, expected, RankService.candidatesFromScores(scores));
     }
 
     /** 一次原子写：期望版本交给 Lua 校验并替数 → 日志记录结果。expected 必须在扫描前读取（调用方保证）。 */
     private void writeBoard(String normalized, String expected, List<RankService.RankCandidate> candidates) {
+        // 版本 key 由归一化类型派生
         String revKey = RankService.revKeyOf(normalized);
 
+        // 组装 Lua 参数：期望版本、TopK、版本 TTL
         List<String> args = new ArrayList<>();
         args.add(expected == null ? "" : expected);
         args.add(String.valueOf(topK));
         args.add(String.valueOf(revisionTtlSeconds));
+        // 追加候选的 (书 ID, 分数) 对
         for (RankService.RankCandidate candidate : candidates) {
             args.add(String.valueOf(candidate.bookId()));
             args.add(String.valueOf(candidate.score()));
         }
 
+        // 执行 Lua：KEYS 为榜单 key 与版本 key
         Long revision = redis.execute(script, List.of(RankService.rankKeyOf(normalized), revKey),
                 args.toArray(new String[0]));
+        // 负数表示版本校验失败，过期批次的写入被整批丢弃
         if (revision != null && revision < 0) {
             log.info("{} board rebuild discarded as stale batch", normalized);
         } else {
+            // 正常写入：记录书籍数与新版本号
             log.debug("{} board rebuilt: {} books, revision {}", normalized, candidates.size(), revision);
         }
     }

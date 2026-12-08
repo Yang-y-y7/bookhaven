@@ -14,8 +14,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("reader_sign_in")
 public class ReaderSignIn {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 签到用户 ID */
     private Long userId;
     /** 签到日期 */
     private LocalDate signDate;
@@ -23,5 +25,6 @@ public class ReaderSignIn {
     private Integer continuousDays;
     /** 本次签到奖励积分 */
     private Integer rewardPoints;
+    /** 签到时间 */
     private LocalDateTime createTime;
 }

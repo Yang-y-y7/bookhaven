@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import java.util.ArrayList;
@@ -17,11 +18,13 @@ import java.util.List;
  */
 public final class SignInBitmapCodec {
 
+    // 私有构造器：禁止实例化
     private SignInBitmapCodec() {
     }
 
     /** 天号 → 位偏移（1 号 = 第 0 位）。 */
     public static int offsetOf(int dayOfMonth) {
+        // 1 号映射到位 0
         return dayOfMonth - 1;
     }
 
@@ -35,6 +38,7 @@ public final class SignInBitmapCodec {
      * @param daysInMonth 字段宽度 N（当月天数）
      */
     public static long fromBitField(long rawValue, int daysInMonth) {
+        // 位反转后无符号右移，把最高位对齐回最低位
         return Long.reverse(rawValue) >>> (64 - daysInMonth);
     }
 
@@ -45,13 +49,17 @@ public final class SignInBitmapCodec {
      * @param daysInMonth 当月天数；超出该范围的置位视为脏数据忽略（跨月残留/手写位）
      */
     public static List<Integer> decode(long bits, int daysInMonth) {
+        // 结果容器（按遍历顺序天然升序）
         List<Integer> days = new ArrayList<>();
         // 只遍历当月有效天号，越界位（如 30 天月份的第 31 位）不参与
         for (int day = 1; day <= daysInMonth; day++) {
+            // 对应位为 1 表示该天已签到
             if ((bits & (1L << offsetOf(day))) != 0L) {
+                // 记录已签天号
                 days.add(day);
             }
         }
+        // 返回升序天号列表
         return days;
     }
 }

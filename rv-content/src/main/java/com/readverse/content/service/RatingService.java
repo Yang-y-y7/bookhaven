@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -31,9 +32,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class RatingService {
 
+    // 评分记录读写
     private final BookRatingMapper ratingMapper;
+    // 书籍表（冗余存均分与人数）
     private final ContentBookMapper bookMapper;
+    // 分布式锁（串行化均分重算）
     private final DistributedLock lock;
+    // 两级缓存（写后失效）
     private final TwoLevelCacheService cache;
 
     /**
@@ -43,12 +48,15 @@ public class RatingService {
      */
     @Transactional
     public RatingSummaryVO rate(Long bookId, int score) {
+        // 取当前登录用户（未登录抛异常）
         Long userId = SecurityUtils.requireUserId();
+        // 查书籍是否存在
         ContentBook book = bookMapper.selectById(bookId);
+        // 书籍不存在：抛 404 业务异常
         if (book == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "书籍不存在");
         }
-        // 一人一书一条评分：已有记录则改分（upsert 语义）
+        // 一人一书一条评分：已有记录则改分（upsert 语义）——查本人对本书的评分
         BookRating rating = ratingMapper.selectOne(Wrappers.<BookRating>lambdaQuery()
                 .eq(BookRating::getUserId, userId)
                 .eq(BookRating::getBookId, bookId));
@@ -67,6 +75,7 @@ public class RatingService {
         // 分布式锁串行化重算：避免并发评分的"读-算-写"相互覆盖
         // 等待 3s 拿锁，租期 10s 自动释放防死锁
         lock.execute("rating:" + bookId, 3, 10, () -> {
+            // 锁内重算均分
             recompute(bookId);
             return null;
         });
@@ -76,20 +85,26 @@ public class RatingService {
 
     /** 评分概览：均分 + 评分人数 + 当前用户自己的评分。 */
     public RatingSummaryVO summary(Long bookId) {
+        // 查书籍（取冗余的均分/人数）
         ContentBook book = bookMapper.selectById(bookId);
+        // 书籍不存在：抛 404
         if (book == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "书籍不存在");
         }
         // 均分与人数直接读书籍表冗余字段，避免全量评分聚合
+        // 取当前用户（可为空，支持匿名浏览）
         Long userId = SecurityUtils.getUserIdOrNull();
+        // 默认无本人评分
         Integer myScore = null;
         if (userId != null) {
             // 已登录时附带本人评分，前端高亮"我的评分"
             BookRating rating = ratingMapper.selectOne(Wrappers.<BookRating>lambdaQuery()
                     .eq(BookRating::getUserId, userId)
                     .eq(BookRating::getBookId, bookId));
+            // 无记录返回 null
             myScore = rating == null ? null : rating.getScore();
         }
+        // 均分/人数 null 兜底 0 + 本人评分
         return new RatingSummaryVO(book.getScore() == null ? 0 : book.getScore().doubleValue(),
                 book.getRatingCount() == null ? 0 : book.getRatingCount(), myScore);
     }
@@ -99,12 +114,15 @@ public class RatingService {
         // 拉全量评分求均值：量级可控，比增量统计更不容易出脏数据
         List<BookRating> ratings = ratingMapper.selectList(Wrappers.<BookRating>lambdaQuery()
                 .eq(BookRating::getBookId, bookId));
+        // 评分人数
         int count = ratings.size();
+        // 求均值，无评分时为 0
         double average = ratings.stream().mapToInt(BookRating::getScore).average().orElse(0);
         // 只更新评分两列（updateById 仅带非空字段），不覆盖书籍其他字段
         ContentBook update = new ContentBook();
         update.setId(bookId);
         update.setRatingCount(count);
+        // 均分保留 2 位小数（四舍五入）
         update.setScore(BigDecimal.valueOf(average).setScale(2, RoundingMode.HALF_UP));
         bookMapper.updateById(update);
         // 评分变了：书详情与首页聚合缓存都要失效

@@ -1,3 +1,4 @@
+// 内容域定时任务包
 package com.readverse.content.job;
 
 import com.readverse.content.service.RankRebuildService;
@@ -20,10 +21,14 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "rv.scheduler.enabled", havingValue = "true")
 public class RankRebuildJob {
 
+    // 榜单重建业务实现
     private final RankRebuildService rebuildService;
 
+    // 默认每 10 分钟执行一次，配置可覆盖
+    // 定时重建入口
     @Scheduled(cron = "${rv.rank.rebuild-cron:0 */10 * * * ?}")
     public void rebuild() {
+        // 重建全部榜单（内部用锁+版本控制，天然幂等）
         rebuildService.rebuildAll();
     }
 }

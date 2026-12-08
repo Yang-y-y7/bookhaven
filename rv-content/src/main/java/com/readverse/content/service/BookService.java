@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -46,15 +47,25 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BookService {
 
+    // 书籍表读写
     private final ContentBookMapper bookMapper;
+    // 章节表（目录查询、级联删除、元数据重算）
     private final ContentChapterMapper chapterMapper;
+    // 分类表（校验分类存在）
     private final ContentCategoryMapper categoryMapper;
+    // 按日点击事实表
     private final StatBookClickMapper clickMapper;
+    // 作者服务（校验、作品数刷新）
     private final AuthorService authorService;
+    // 分类服务（首页分类树）
     private final CategoryService categoryService;
+    // 书籍视图组装器
     private final BookAssembler assembler;
+    // 排行榜服务（首页总榜、点击记录）
     private final RankService rankService;
+    // 两级缓存
     private final TwoLevelCacheService cache;
+    // 敏感词服务（元数据机审）
     private final SensitiveWordService sensitiveWordService;
 
     /** 管理端书籍分页：关键词/状态/分类过滤。 */
@@ -87,15 +98,20 @@ public class BookService {
                         .or().like(ContentBook::getIntro, keyword))
                 // 默认按最近更新排序
                 .orderByDesc(ContentBook::getUpdateTime);
-        // 四种排序模式：upddate 默认 / new 新书 / hot 热书 / score 高分
+        // 四种排序模式：update 默认 / new 新书 / hot 热书 / score 高分
         if ("new".equalsIgnoreCase(sort)) {
+            // 新书：按创建时间倒序
             query = query.orderByDesc(ContentBook::getCreateTime);
         } else if ("hot".equalsIgnoreCase(sort)) {
+            // 热书：按访问量倒序
             query = query.orderByDesc(ContentBook::getVisitCount);
         } else if ("score".equalsIgnoreCase(sort)) {
+            // 高分：按评分倒序
             query = query.orderByDesc(ContentBook::getScore);
         }
+        // 执行分页查询
         IPage<ContentBook> result = bookMapper.selectPage(page, query);
+        // 实体转卡片 VO
         List<BookCardVO> records = result.getRecords().stream().map(assembler::toCard).toList();
         return PageResult.of(records, result.getTotal(), result.getCurrent(), result.getSize());
     }
@@ -114,16 +130,19 @@ public class BookService {
     public BookDetailVO detail(Long id, boolean portalOnly) {
         // 缓存 key 按书籍 ID 隔离，L1 Caffeine 未命中自动落到 L2 Redis
         String key = detailKey(id);
+        // 两级缓存读取
         BookDetailVO cached = cache.get(key, BookDetailVO.class);
         if (cached != null) {
             // 命中直接返回，不再查库
             return cached;
         }
+        // 未命中：回源查库
         ContentBook book = bookMapper.selectById(id);
+        // portalOnly 时未上架书籍对读者不可见
         if (book == null || (portalOnly && !BookStatus.ON_SHELF.equals(book.getStatus()))) {
-            // 门户侧未上架书籍对读者不可见，等同于不存在
             throw new BizException(ErrorCode.NOT_FOUND, "书籍不存在或未上架");
         }
+        // 实体转详情 VO
         BookDetailVO vo = assembler.toDetail(book);
         // 回源结果写回二级缓存，TTL 300s（put 内部叠加随机偏移防雪崩）
         cache.put(key, vo, 300);
@@ -175,6 +194,7 @@ public class BookService {
                 .stream().map(assembler::toCard).toList();
         // 总榜前五直接复用排行榜服务（Redis ZSet）
         List<RankItemVO> rankings = rankService.top("all", 5);
+        // 组装首页 VO 并写缓存
         HomeVO vo = new HomeVO(categories, newBooks, hotBooks, rankings);
         cache.put("rv:home", vo, 60);
         return vo;
@@ -182,13 +202,16 @@ public class BookService {
 
     /** 书籍目录（已发布章节摘要），缓存 5 分钟。 */
     public List<ChapterSummaryVO> chapters(Long bookId) {
+        // 目录缓存 key 按书籍 ID 隔离
         String key = "rv:book:chapters:" + bookId;
         // 泛型 TypeReference 保留 List 元素类型，避免反序列化成 LinkedHashMap
         List<ChapterSummaryVO> cached = cache.get(key, new com.fasterxml.jackson.core.type.TypeReference<>() {
         });
         if (cached != null) {
+            // 命中直接返回
             return cached;
         }
+        // 确认书籍存在（顺带取最新信息）
         ContentBook book = getEntity(bookId);
         // 仅取已发布章节并按章节号升序，即读者看到的目录顺序
         List<ChapterSummaryVO> list = chapterMapper.selectList(Wrappers.<ContentChapter>lambdaQuery()
@@ -198,6 +221,7 @@ public class BookService {
                 .stream().map(c -> new ChapterSummaryVO(c.getId(), c.getChapterNo(), c.getTitle(), c.getIsVip(),
                         c.getWordCount(), c.getPublishTime()))
                 .toList();
+        // 回源结果写缓存
         cache.put(key, list, 300);
         return list;
     }
@@ -209,6 +233,7 @@ public class BookService {
         rejectIfSensitive(request.title(), request.intro());
         // 外键合法性前置校验，避免脏数据入库
         ensureAuthorAndCategory(request);
+        // 构造书籍实体并填资料字段
         ContentBook book = new ContentBook();
         apply(book, request);
         // 创建固定落 DRAFT：上架只能走 publish 端点（封堵"请求体带状态直接上架"旁路）
@@ -220,6 +245,7 @@ public class BookService {
         book.setWordCount(0);
         book.setChapterCount(0);
         book.setDeleted(0);
+        // 入库
         bookMapper.insert(book);
         // 维护作者作品数冗余字段
         authorService.refreshBookCount(book.getAuthorId());
@@ -240,7 +266,9 @@ public class BookService {
         ensureAuthorAndCategory(request);
         // 记下旧作者 id，用于后续作品数联动刷新
         Long oldAuthor = book.getAuthorId();
+        // 只覆盖资料字段，不碰状态与计数
         apply(book, request);
+        // 更新入库
         bookMapper.updateById(book);
         // 作者换人时新旧两位的作品数都要重算，否则一边多算一边少算
         if (!book.getAuthorId().equals(oldAuthor)) {
@@ -255,22 +283,26 @@ public class BookService {
     /** 删除书籍并级联删除其章节，刷新作者作品数。 */
     @Transactional
     public void delete(Long id) {
+        // 查书籍实体（取作者 ID）
         ContentBook book = getEntity(id);
         // 先删子表章节再删主表书籍，同事务保证不留孤儿章节
         chapterMapper.delete(Wrappers.<ContentChapter>lambdaQuery().eq(ContentChapter::getBookId, id));
         bookMapper.deleteById(id);
         // 作者作品数相应减一
         authorService.refreshBookCount(book.getAuthorId());
+        // 失效相关缓存
         evict(id);
     }
 
     /** 上架。 */
     @Transactional
     public void publish(Long id) {
+        // 查书籍实体
         ContentBook book = getEntity(id);
         // 置为上架状态并补记发布时间
         book.setStatus(BookStatus.ON_SHELF);
         book.setPublishTime(LocalDateTime.now());
+        // 更新入库并失效缓存
         bookMapper.updateById(book);
         evict(id);
     }
@@ -278,16 +310,21 @@ public class BookService {
     /** 下架。 */
     @Transactional
     public void unpublish(Long id) {
+        // 查书籍实体
         ContentBook book = getEntity(id);
+        // 置为下架状态
         book.setStatus(BookStatus.OFF_SHELF);
+        // 更新入库并失效缓存
         bookMapper.updateById(book);
         evict(id);
     }
 
     /** 书籍元数据机审：标题与简介合并扫描，命中即抛敏感词拒绝（内部运营数据不留痕，拒绝即终）。 */
     private void rejectIfSensitive(String title, String intro) {
+        // 标题与简介合并后一次扫描，null 按空串处理
         List<String> hits = sensitiveWordService.scan(
                 (title == null ? "" : title) + "\n" + (intro == null ? "" : intro));
+        // 命中即拒绝
         if (!hits.isEmpty()) {
             throw new BizException(ErrorCode.SENSITIVE_WORD_HIT, "标题或简介包含敏感词，请修改后保存");
         }
@@ -295,6 +332,7 @@ public class BookService {
 
     /** 刷新书籍冗余元数据（章节数/总字数/最新章节），章节增删改后调用。 */
     public void refreshMeta(Long bookId) {
+        // 查书籍，不存在则无事可做
         ContentBook book = bookMapper.selectById(bookId);
         if (book == null) {
             // 书籍不存在则无事可做
@@ -307,6 +345,7 @@ public class BookService {
                 .orderByAsc(ContentChapter::getChapterNo));
         // 总字数为各章节字数求和（空值按 0 计）
         int wordCount = chapters.stream().mapToInt(c -> c.getWordCount() == null ? 0 : c.getWordCount()).sum();
+        // 更新章节数与总字数
         book.setChapterCount(chapters.size());
         book.setWordCount(wordCount);
         // "最新章节"取编号最大的已发布章节，供书库卡片展示
@@ -319,6 +358,7 @@ public class BookService {
             book.setLastChapterId(null);
             book.setLastChapterTitle(null);
         }
+        // 更新入库
         bookMapper.updateById(book);
         // 元数据变了，详情/目录/首页缓存全部失效
         evict(bookId);
@@ -326,7 +366,9 @@ public class BookService {
 
     /** 精准失效书籍相关缓存：详情、目录、首页聚合。 */
     public void evict(Long bookId) {
+        // 失效详情缓存
         cache.evict(detailKey(bookId));
+        // 失效目录缓存
         cache.evict("rv:book:chapters:" + bookId);
         // 首页包含新书/热书卡片，写操作后一并失效保证聚合一致
         cache.evict("rv:home");
@@ -368,6 +410,7 @@ public class BookService {
         book.setCategoryId(request.categoryId());
         book.setCoverUrl(request.coverUrl());
         book.setIntro(request.intro());
+        // isVip 用 Boolean.TRUE.equals 防 null 解引用，null 视为 false
         book.setIsVip(Boolean.TRUE.equals(request.isVip()));
     }
 }

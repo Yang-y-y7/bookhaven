@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -71,32 +72,50 @@ import java.util.concurrent.ThreadLocalRandom;
 @RequiredArgsConstructor
 public class PointsService {
 
+    // 紧凑日期格式（签到 bizId）
     private static final DateTimeFormatter BASIC_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
     /** 兑换最大尝试次数：仅对瞬时锁冲突（死锁/锁等待超时）重试，业务异常不重试。 */
     private static final int EXCHANGE_MAX_ATTEMPTS = 3;
 
+    // 积分账户表读写
     private final ReaderPointsAccountMapper accountMapper;
+    // 积分流水表读写
     private final ReaderPointsLogMapper logMapper;
+    // 签到表读写
     private final ReaderSignInMapper signInMapper;
+    // 商品表读写
     private final PointsGoodsMapper goodsMapper;
+    // 兑换订单表读写
     private final PointsExchangeOrderMapper orderMapper;
+    // 权益表读写
     private final ReaderEntitlementMapper entitlementMapper;
+    // 订单号生成器
     private final OrderNoFactory orderNoFactory;
+    // Redis 模板（签到位图）
     private final StringRedisTemplate redis;
     /** 编程式事务：兑换需要对"撞死锁"整事务重跑（新事务 = 新快照），注解式无法在方法内重入。 */
     private final TransactionTemplate transactionTemplate;
 
+    // 读取签到基础积分
     @Value("${rv.points.sign-in-base:5}")
+    // 每日签到基础奖励
     private int signInBase;
+    // 读取连续 7 天奖励
     @Value("${rv.points.continuous-seven-bonus:20}")
+    // 连续 7 天额外奖励
     private int sevenBonus;
+    // 读取连续 30 天奖励
     @Value("${rv.points.continuous-thirty-bonus:100}")
+    // 连续 30 天额外奖励
     private int thirtyBonus;
     /** 权益有效期（天）：兑换单章/整书权益时发放的时长，复购同目标按此值续期叠加。 */
     @Value("${rv.points.entitlement-days:7}")
+    // 权益发放天数
     private int entitlementDays;
+    // 读取 Redis 总开关
     @Value("${rv.redis.enabled:true}")
+    // 关闭时跳过位图读写
     private boolean redisEnabled;
 
     /** 查询当前用户积分账户概览（余额 / 累计获得 / 累计消费），账户不存在则懒创建。 */
@@ -130,7 +149,7 @@ public class PointsService {
         if (exists != null && exists > 0) {
             throw new BizException(ErrorCode.SIGN_IN_DUPLICATED);
         }
-        // 连续天数 = 昨日连续天数 + 1；昨日未签则重新从 1 计
+        // 查昨日签到记录以计算连续天数
         ReaderSignIn yesterday = signInMapper.selectOne(Wrappers.<ReaderSignIn>lambdaQuery()
                 .eq(ReaderSignIn::getUserId, userId)
                 .eq(ReaderSignIn::getSignDate, today.minusDays(1)));
@@ -155,7 +174,7 @@ public class PointsService {
         try {
             // 落签到记录；并发双击撞唯一键时在下方 catch 转为业务异常
             signInMapper.insert(signIn);
-            // 第二道防线：并发双击签到撞 (user_id, sign_date) 唯一键时走这里
+            // 第二道防线：积分入账走条件更新（余额不足等异常继续上抛）
             int balance = changePoints(userId, reward, "SIGN_IN",
                     Long.valueOf(today.format(BASIC_DATE)), "每日签到");
             // Bitmap 只做展示加速，写入失败不影响签到结果
@@ -167,6 +186,7 @@ public class PointsService {
             throw new BizException(ErrorCode.SIGN_IN_DUPLICATED);
         }
     }
+
     /**
      * 积分变更核心方法：单条 SQL 原子完成"余额 + 累计收支 + version"变更。
      *
@@ -201,6 +221,7 @@ public class PointsService {
         ReaderPointsAccount latest = accountMapper.selectOne(Wrappers.<ReaderPointsAccount>lambdaQuery()
                 .eq(ReaderPointsAccount::getUserId, userId)
                 .last("FOR UPDATE"));
+        // 账户理论存在，null 兜底 0
         int balanceAfter = latest == null ? 0 : latest.getBalance();
         // 流水与余额同事务：永不出现"变了钱没记账"
         ReaderPointsLog log = new ReaderPointsLog();
@@ -210,10 +231,12 @@ public class PointsService {
         log.setBizType(bizType);
         log.setBizId(bizId);
         log.setRemark(remark);
+        // 写流水
         logMapper.insert(log);
         // 返回变动后的余额
         return balanceAfter;
     }
+
     /**
      * 查询当月签到日历：位图优先、DB 兜底并回填。
      *
@@ -236,8 +259,10 @@ public class PointsService {
         // 一级：位图命中则只补一条记录（省掉整月行扫描）
         if (redisEnabled) {
             try {
+                // 读整月位图
                 List<Integer> bitmapDays = readBitmapDays(userId, month);
                 if (bitmapDays != null) {
+                    // 位图命中：补查当月最新一条记录拿连续天数
                     ReaderSignIn latest = latestSignInOfMonth(userId, month);
                     // 位图有数据且库里有记录：位图即当月已签天号，连续天数取最新一条
                     if (latest != null) {
@@ -272,13 +297,17 @@ public class PointsService {
     private List<ReaderSignIn> selectSignInsOfMonth(Long userId, YearMonth month) {
         return signInMapper.selectList(Wrappers.<ReaderSignIn>lambdaQuery()
                 .eq(ReaderSignIn::getUserId, userId)
+                // 月初（含）
                 .ge(ReaderSignIn::getSignDate, month.atDay(1))
+                // 月末（含）
                 .le(ReaderSignIn::getSignDate, month.atEndOfMonth())
+                // 日期升序
                 .orderByAsc(ReaderSignIn::getSignDate));
     }
 
     /** 当月最新一条签到记录：位图命中时用它补连续天数。 */
     private ReaderSignIn latestSignInOfMonth(Long userId, YearMonth month) {
+        // 按日期倒序取 1 条
         List<ReaderSignIn> latest = signInMapper.selectList(Wrappers.<ReaderSignIn>lambdaQuery()
                 .eq(ReaderSignIn::getUserId, userId)
                 .ge(ReaderSignIn::getSignDate, month.atDay(1))
@@ -302,8 +331,11 @@ public class PointsService {
      * @return 当月已签天号（升序）；null 表示 miss（零值/空列表/无此键），调用方回源 DB
      */
     private List<Integer> readBitmapDays(Long userId, YearMonth month) {
+        // 当月天数即位宽
         int daysInMonth = month.lengthOfMonth();
+        // 键转字节数组
         byte[] key = signInBitmapKey(userId, month).getBytes(StandardCharsets.UTF_8);
+        // 一次 BITFIELD 取整月无符号整数
         List<Long> values = redis.execute((RedisCallback<List<Long>>) connection ->
                 connection.bitField(key, BitFieldSubCommands.create()
                         .get(BitFieldSubCommands.BitFieldType.unsigned(daysInMonth))
@@ -320,13 +352,16 @@ public class PointsService {
     /** 按 DB 回填整月位图（逐日置位 + 40 天过期）；失败只记日志，位图只是缓存。 */
     private void backfillBitmap(Long userId, YearMonth month, List<ReaderSignIn> signs) {
         try {
+            // 位图键
             String key = signInBitmapKey(userId, month);
+            // 逐日置位
             for (ReaderSignIn sign : signs) {
                 redis.opsForValue().setBit(key, SignInBitmapCodec.offsetOf(sign.getSignDate().getDayOfMonth()), true);
             }
             // 40 天过期：覆盖当月剩余 + 次月上旬的回看
             redis.expire(key, Duration.ofDays(40));
         } catch (Exception e) {
+            // 位图只是缓存，失败只记日志
             log.warn("Sign-in bitmap backfill failed: {}", e.getMessage());
         }
     }
@@ -334,8 +369,10 @@ public class PointsService {
     /** 删除脏位图（位图有、DB 无），下次读走 DB 重建。 */
     private void clearBitmap(Long userId, YearMonth month) {
         try {
+            // 删除位图键
             redis.delete(signInBitmapKey(userId, month));
         } catch (Exception e) {
+            // 清理失败只记日志
             log.warn("Sign-in bitmap clear failed: {}", e.getMessage());
         }
     }
@@ -388,8 +425,10 @@ public class PointsService {
         goods.setConfigJson(request.configJson());
         // 区分新建与更新分支
         if (id == null) {
+            // 新建：插入
             goodsMapper.insert(goods);
         } else {
+            // 更新：按主键更新
             goodsMapper.updateById(goods);
         }
         // 返回写库后的商品实体
@@ -427,6 +466,7 @@ public class PointsService {
      * @throws BizException 商品不存在/已下架、库存不足（EXCHANGE_OUT_OF_STOCK）、积分不足
      */
     public ExchangeResultVO exchange(ExchangeRequest request) {
+        // 无限循环 + 内部按次数退出：每次尝试都是独立事务
         for (int attempt = 1; ; attempt++) {
             try {
                 // 每次尝试都是独立事务：死锁被回滚后必须新开事务才能重新读到 winner
@@ -436,12 +476,14 @@ public class PointsService {
                 if (attempt >= EXCHANGE_MAX_ATTEMPTS) {
                     throw lockFailure;
                 }
+                // 记录重试日志
                 log.warn("Exchange lock conflict, retry {}/{}: {}", attempt, EXCHANGE_MAX_ATTEMPTS,
                         lockFailure.getMessage());
                 // 线性退避几毫秒，避免立刻撞回同一把锁
                 try {
                     Thread.sleep(5L * attempt);
                 } catch (InterruptedException interrupted) {
+                    // 恢复中断标志并放弃重试
                     Thread.currentThread().interrupt();
                     throw lockFailure;
                 }
@@ -453,10 +495,12 @@ public class PointsService {
     private ExchangeResultVO doExchange(ExchangeRequest request) {
         // 强制要求登录
         Long userId = SecurityUtils.requireUserId();
+        // 取幂等键
         String idempotencyKey = request.idempotencyKey();
         // 幂等预查：顺序重试的快路径，不触碰任何锁
         PointsExchangeOrder existing = findOrder(userId, idempotencyKey);
         if (existing != null) {
+            // 命中已有订单：复用其结果
             return resultOf(existing, userId);
         }
         // 查出目标商品
@@ -495,6 +539,7 @@ public class PointsService {
             if (winner == null) {
                 throw duplicate;
             }
+            // 命中 winner：复用其结果
             return resultOf(winner, userId);
         }
         // 条件更新原子扣库存：stock > 0 不满足时 updated=0，即售罄
@@ -547,7 +592,9 @@ public class PointsService {
      * <p>兑换校验与权益发放共用这一个判断，避免"校验说不需要目标、发放却按需要处理"的语义漂移。
      */
     private static String resolveTargetType(String goodsType) {
+        // 转大写，null 视为空串
         String type = goodsType == null ? "" : goodsType.toUpperCase();
+        // 含 BOOK → BOOK；含 CHAPTER → CHAPTER；其余 null
         return type.contains("BOOK") ? "BOOK" : type.contains("CHAPTER") ? "CHAPTER" : null;
     }
 
@@ -567,6 +614,7 @@ public class PointsService {
      * 与 DataIntegrityViolationException 是兄弟分支，接不住）。
      */
     private void grantOrRenewEntitlement(Long userId, String targetType, Long targetId) {
+        // 当前时刻
         LocalDateTime now = LocalDateTime.now();
         // 组装待发放权益：兑换所得，有效期取配置
         ReaderEntitlement entitlement = new ReaderEntitlement();
@@ -577,6 +625,7 @@ public class PointsService {
         entitlement.setStatus(1);
         entitlement.setExpireTime(now.plusDays(entitlementDays));
         try {
+            // 直接插入抢占唯一键，正常路径零额外查询
             entitlementMapper.insert(entitlement);
             return;
         } catch (DataIntegrityViolationException alreadyOwned) {
@@ -608,6 +657,7 @@ public class PointsService {
 
     /** 幂等命中：复用原订单结果，并回显账户当前余额。 */
     private ExchangeResultVO resultOf(PointsExchangeOrder order, Long userId) {
+        // 取账户（懒创建）
         ReaderPointsAccount account = getOrCreateAccount(userId);
         return new ExchangeResultVO(order.getOrderNo(), order.getCouponCode(),
                 order.getPointsCost(), account.getBalance(), order.getStatus());
@@ -676,6 +726,7 @@ public class PointsService {
         List<String> details = new ArrayList<>();
         int fixed = 0;
         for (ReconcileDiffVO diff : drifted) {
+            // 当前读账户（FOR UPDATE），与并发业务互斥
             ReaderPointsAccount account = accountMapper.selectOne(Wrappers.<ReaderPointsAccount>lambdaQuery()
                     .eq(ReaderPointsAccount::getUserId, diff.getUserId())
                     .last("FOR UPDATE"));
@@ -709,14 +760,17 @@ public class PointsService {
             log.setChangeAmount(0);
             log.setBalanceAfter(ledger);
             log.setBizType("RECONCILE_FIX");
+            // biz_id 故意留空：uk_points_biz 对 NULL 不去重，允许多次修正
             log.setBizId(null);
             log.setRemark("对账修正 balance=" + (ledger - delta) + " -> ledger=" + ledger);
             logMapper.insert(log);
 
+            // 修正计数与明细
             fixed++;
             details.add("user=" + account.getUserId() + " balance=" + (ledger - delta) + " -> ledger=" + ledger);
         }
         if (fixed > 0) {
+            // 有修正时告警留痕
             log.warn("Points reconcile fixed {} accounts: {}", fixed, details);
         }
         return new ReconcileFixResultVO(drifted.size(), fixed, details);
@@ -757,8 +811,6 @@ public class PointsService {
             throw e;
         }
     }
-
-
 
     /** 签到 Bitmap 展示加速：key=rv:signin:{userId}:{年月}，位偏移=日-1，40 天过期。 */
     private void markBitmap(Long userId, LocalDate date) {

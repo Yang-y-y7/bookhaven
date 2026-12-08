@@ -14,6 +14,7 @@ import java.time.LocalDate;
 @Data
 @TableName("stat_daily_platform")
 public class StatDailyPlatform {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
     /** 统计日期 */

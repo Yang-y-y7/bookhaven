@@ -17,13 +17,17 @@ import java.time.LocalDateTime;
 @Data
 @TableName("stat_book_click_daily")
 public class StatBookClickDaily {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
     /** 统计日期 */
     private LocalDate statDate;
+    /** 被点击书籍 ID */
     private Long bookId;
     /** 当日详情页点击次数 */
     private Integer clickCount;
+    /** 创建时间 */
     private LocalDateTime createTime;
+    /** 更新时间 */
     private LocalDateTime updateTime;
 }

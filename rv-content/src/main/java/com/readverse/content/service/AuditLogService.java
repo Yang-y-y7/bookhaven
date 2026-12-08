@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -23,18 +24,20 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AuditLogService {
 
-    /** 业务类型：章节 */
+    // 业务类型：章节
     public static final String BIZ_CHAPTER = "CHAPTER";
-    /** 业务类型：作者 */
+    // 业务类型：作者
     public static final String BIZ_AUTHOR = "AUTHOR";
-    /** 业务类型：评论 */
+    // 业务类型：评论
     public static final String BIZ_COMMENT = "COMMENT";
 
+    // 审核历史读写 Mapper
     private final ContentAuditLogMapper auditLogMapper;
 
     /** 记录一条审核/机审历史（与业务写入同事务时天然同事务提交）。 */
     public void record(String bizType, Long bizId, String action,
                        Long operatorId, String fromStatus, String toStatus, String remark) {
+        // 委托给内部实现
         doRecord(bizType, bizId, action, operatorId, fromStatus, toStatus, remark);
     }
 
@@ -47,34 +50,49 @@ public class AuditLogService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordIndependent(String bizType, Long bizId, String action,
                                   Long operatorId, String fromStatus, String toStatus, String remark) {
+        // 委托给内部实现
         doRecord(bizType, bizId, action, operatorId, fromStatus, toStatus, remark);
     }
 
+    // 实际写库实现
     private void doRecord(String bizType, Long bizId, String action,
                           Long operatorId, String fromStatus, String toStatus, String remark) {
+        // 构造留痕实体
         ContentAuditLog entity = new ContentAuditLog();
+        // 业务类型
         entity.setBizType(bizType);
+        // 业务 ID null 兜底 0（如评论机审拒绝无本地 ID）
         entity.setBizId(bizId == null ? 0L : bizId);
+        // 动作（FLAGGED / REVIEW_PASSED / SYNC_REJECTED 等）
         entity.setAction(action);
+        // 操作人 ID null 兜底 0（系统/机审触发）
         entity.setOperatorId(operatorId == null ? 0L : operatorId);
+        // 变更前状态
         entity.setFromStatus(fromStatus);
+        // 变更后状态
         entity.setToStatus(toStatus);
+        // 备注（拒绝原因/命中词等）
         entity.setRemark(remark);
+        // 写入审核历史表
         auditLogMapper.insert(entity);
     }
 
     /** 管理端历史分页：bizType/bizId 过滤，时间倒序。 */
     public PageResult<AuditLogVO> page(String bizType, Long bizId, long current, long size) {
+        // 页码至少 1、每页最多 100
         Page<ContentAuditLog> page = new Page<>(Math.max(1, current), Math.min(100, Math.max(1, size)));
+        // 分页查询：有业务类型/业务 ID 才加过滤；按创建时间倒序（最新在前）
         IPage<ContentAuditLog> result = auditLogMapper.selectPage(page, Wrappers.<ContentAuditLog>lambdaQuery()
                 .eq(StringUtils.hasText(bizType), ContentAuditLog::getBizType, bizType)
                 .eq(bizId != null, ContentAuditLog::getBizId, bizId)
                 .orderByDesc(ContentAuditLog::getCreateTime));
+        // 实体列表转 VO
         List<AuditLogVO> records = result.getRecords().stream()
                 .map(entity -> new AuditLogVO(entity.getId(), entity.getBizType(), entity.getBizId(),
                         entity.getAction(), entity.getOperatorId(), entity.getFromStatus(),
                         entity.getToStatus(), entity.getRemark(), entity.getCreateTime()))
                 .toList();
+        // 组装统一分页返回体
         return PageResult.of(records, result.getTotal(), result.getCurrent(), result.getSize());
     }
 }

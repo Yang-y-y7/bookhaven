@@ -13,12 +13,17 @@ import java.time.LocalDateTime;
 @Data
 @TableName("book_rating")
 public class BookRating {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 评分用户 ID */
     private Long userId;
+    /** 被评书籍 ID */
     private Long bookId;
     /** 评分 1~5 */
     private Integer score;
+    /** 首次评分时间 */
     private LocalDateTime createTime;
+    /** 最近一次修改评分时间 */
     private LocalDateTime updateTime;
 }

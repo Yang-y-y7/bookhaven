@@ -13,8 +13,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("points_goods")
 public class PointsGoods {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 商品名称 */
     private String name;
     /** 商品类型：BOOK / CHAPTER / COUPON 等 */
     private String type;
@@ -26,6 +28,8 @@ public class PointsGoods {
     private Integer status;
     /** 扩展配置 JSON */
     private String configJson;
+    /** 创建时间 */
     private LocalDateTime createTime;
+    /** 更新时间 */
     private LocalDateTime updateTime;
 }

@@ -1,3 +1,4 @@
+// 内容域服务包
 package com.readverse.content.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -26,7 +27,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CategoryService {
 
+    // 分类表读写
     private final ContentCategoryMapper categoryMapper;
+    // 书籍表（校验分类引用）
     private final ContentBookMapper bookMapper;
 
     /** 全量分类列表（含停用），按 sort 升序管理端展示。 */
@@ -38,8 +41,8 @@ public class CategoryService {
 
     /** 门户分类树：过滤停用节点后建树。 */
     public List<CategoryVO> tree() {
+        // status 为 null 视为启用，门户侧只暴露启用分类
         List<ContentCategory> categories = listAll().stream()
-                // status 为 null 视为启用，门户侧只暴露启用分类
                 .filter(c -> c.getStatus() == null || c.getStatus() == 1)
                 .toList();
         return buildTree(categories);
@@ -49,17 +52,22 @@ public class CategoryService {
     public List<CategoryVO> buildTree(List<ContentCategory> categories) {
         // 第一趟：全部分类转 VO 节点并按 ID 建索引，保证任意节点 O(1) 定位
         Map<Long, CategoryVO> nodes = new HashMap<>();
+        // 根节点容器
         List<CategoryVO> roots = new ArrayList<>();
         for (ContentCategory category : categories) {
+            // 转 VO 并按 ID 入图（children 初始化为空列表）
             nodes.put(category.getId(), new CategoryVO(category.getId(), category.getParentId(),
                     category.getName(), category.getCode(), category.getSort(), category.getIcon(), new ArrayList<>()));
         }
         // 第二趟：parentId=0 或父节点不存在（悬空引用，防脏数据断链）时挂为根
         for (ContentCategory category : categories) {
+            // 当前节点
             CategoryVO node = nodes.get(category.getId());
             if (category.getParentId() == null || category.getParentId() == 0 || !nodes.containsKey(category.getParentId())) {
+                // 顶级或悬空父节点：挂为根
                 roots.add(node);
             } else {
+                // 正常父子关系：挂到父节点的 children
                 nodes.get(category.getParentId()).children().add(node);
             }
         }
@@ -77,6 +85,7 @@ public class CategoryService {
         if (exists != null && exists > 0) {
             throw new BizException(ErrorCode.CONFLICT, "分类编码已存在");
         }
+        // 构造分类实体
         ContentCategory category = new ContentCategory();
         // parentId 为空按顶级分类处理，与建树逻辑的 0 值约定一致
         category.setParentId(request.parentId() == null ? 0L : request.parentId());
@@ -85,12 +94,15 @@ public class CategoryService {
         category.setSort(request.sort() == null ? 0 : request.sort());
         category.setIcon(request.icon());
         category.setStatus(request.status() == null ? 1 : request.status());
+        // 入库
         categoryMapper.insert(category);
         return category;
     }
 
+    // 更新分类入口
     @Transactional
     public ContentCategory update(Long id, CategorySaveRequest request) {
+        // 查分类，不存在抛 404
         ContentCategory category = categoryMapper.selectById(id);
         if (category == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "分类不存在");
@@ -99,6 +111,7 @@ public class CategoryService {
         if (id.equals(request.parentId())) {
             throw new BizException("分类不能以自己为父分类");
         }
+        // 覆盖资料字段
         category.setParentId(request.parentId() == null ? 0L : request.parentId());
         category.setName(request.name());
         category.setCode(request.code());
@@ -110,6 +123,7 @@ public class CategoryService {
         if (request.status() != null) {
             category.setStatus(request.status());
         }
+        // 更新入库
         categoryMapper.updateById(category);
         return category;
     }
@@ -129,6 +143,7 @@ public class CategoryService {
         if (books != null && books > 0) {
             throw new BizException(ErrorCode.CONFLICT, "该分类下仍有书籍，不能删除");
         }
+        // 校验通过：删除
         categoryMapper.deleteById(id);
     }
 
@@ -137,7 +152,9 @@ public class CategoryService {
         if (id == null) {
             return "未分类";
         }
+        // 按 ID 查分类
         ContentCategory category = categoryMapper.selectById(id);
+        // 不存在兜底"未分类"
         return category == null ? "未分类" : category.getName();
     }
 }

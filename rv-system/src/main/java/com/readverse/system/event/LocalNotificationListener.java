@@ -1,3 +1,4 @@
+// 系统域通知事件处理包
 package com.readverse.system.event;
 
 import com.readverse.framework.mq.DomainEvent;
@@ -19,11 +20,16 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @RequiredArgsConstructor
 public class LocalNotificationListener {
 
+    // 统一分发逻辑，与 MQ 监听器共用一份
     private final NotificationDispatchHandler handler;
 
+    // 新线程异步执行，不阻塞发布方事务
+    // 提交后消费；事务外发布也立即消费
+    // 本地事件回调入口
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onEvent(DomainEvent event) {
+        // 委托给统一分发 Handler
         handler.handle(event);
     }
 }

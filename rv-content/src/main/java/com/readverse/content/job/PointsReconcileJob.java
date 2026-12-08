@@ -1,3 +1,4 @@
+// 内容域定时任务包
 package com.readverse.content.job;
 
 import com.readverse.content.service.PointsReconcileService;
@@ -20,12 +21,16 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "rv.scheduler.enabled", havingValue = "true")
 public class PointsReconcileJob {
 
+    // 对账业务实现（检测+告警）
     private final PointsReconcileService reconcileService;
 
-    /** cron 可配（rv.points.reconcile-cron），改时间不需要重新发版。 */
+    // cron 可配（rv.points.reconcile-cron），改时间不需要重新发版
+    // 默认每天 03:10 执行，配置可覆盖
+    // 每日巡检入口
     @Scheduled(cron = "${rv.points.reconcile-cron:0 10 3 * * ?}")
     public void dailyReconcile() {
         try {
+            // 执行一次对账检测
             reconcileService.dailyCheck();
         } catch (Exception e) {
             // 单次失败只记日志：不能因为一次对账异常就让后续每天的巡检消失

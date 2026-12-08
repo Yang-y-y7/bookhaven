@@ -14,10 +14,12 @@ import java.time.LocalDate;
 @Data
 @TableName("stat_daily_book")
 public class StatDailyBook {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
     /** 统计日期 */
     private LocalDate statDate;
+    /** 被统计书籍 ID */
     private Long bookId;
     /** 当日阅读次数 */
     private Integer readCount;

@@ -13,8 +13,10 @@ import java.time.LocalDateTime;
 @Data
 @TableName("reader_points_log")
 public class ReaderPointsLog {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 流水所属用户 ID */
     private Long userId;
     /** 变动数额（正得负扣） */
     private Integer changeAmount;
@@ -26,5 +28,6 @@ public class ReaderPointsLog {
     private Long bizId;
     /** 备注 */
     private String remark;
+    /** 变动时间 */
     private LocalDateTime createTime;
 }

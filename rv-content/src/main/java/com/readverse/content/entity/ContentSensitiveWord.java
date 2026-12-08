@@ -14,12 +14,15 @@ import java.time.LocalDateTime;
 @Data
 @TableName("content_sensitive_word")
 public class ContentSensitiveWord {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
     /** 敏感词本体（唯一键） */
     private String word;
     /** 启停：1=启用（参与扫描），0=停用 */
     private Integer enabled;
+    /** 创建时间 */
     private LocalDateTime createTime;
+    /** 更新时间 */
     private LocalDateTime updateTime;
 }

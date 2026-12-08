@@ -14,9 +14,13 @@ import java.time.LocalDateTime;
 @Data
 @TableName("comment_like")
 public class CommentLike {
+    /** 主键，数据库自增 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 点赞用户 ID */
     private Long userId;
+    /** 被点赞评论 ID */
     private Long commentId;
+    /** 点赞时间 */
     private LocalDateTime createTime;
 }
