@@ -1,108 +1,171 @@
 server:
+  # 服务监听端口
   port: 8080
   servlet:
+    # 应用上下文路径（根路径，无前缀）
     context-path: /
 
 spring:
   application:
+    # 应用名：日志与服务发现的标识
     name: readverse
+  # 数据源（MySQL 8）
   datasource:
+    # JDBC 驱动类
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # 连接串：UTF-8、上海时区、关闭 SSL、允许公钥检索
     url: jdbc:mysql://localhost:3306/readverse?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    # 数据库账号
     username: root
+    # 数据库密码（本地开发值，生产应走环境变量）
     password: "123456"
+    # HikariCP 连接池参数
     hikari:
+      # 最大连接数
       maximum-pool-size: 16
+      # 最小空闲连接数
       minimum-idle: 4
+      # 从池中获取连接的最长等待毫秒数
       connection-timeout: 3000
+  # 启动时建表脚本配置
   sql:
     init:
+      # 每次启动都执行 schema.sql（DDL 必须幂等）
       mode: always
+      # 生产 DDL 脚本位置
       schema-locations: classpath:schema.sql
+      # 脚本文件编码
       encoding: UTF-8
+      # SQL 出错立即失败，不吞错
       continue-on-error: false
   data:
+    # Redis：两级缓存 L2 / 限流 / 布隆 / Token 白名单
     redis:
+      # 主机
       host: localhost
+      # 端口
       port: 6379
+      # 密码留空（本地无密码）
       password:
+      # 使用 0 号库
       database: 0
+      # 命令超时
       timeout: 3000ms
+  # RabbitMQ：通知主通道，失败自动降级本地事件总线
   rabbitmq:
+    # 主机
     host: localhost
+    # AMQP 端口
     port: 5672
+    # 账号
     username: rv
+    # 密码（本地开发值）
     password: 123456
     # 建连超时压到秒级：本地降级兜底的前提（覆盖建连阶段，broker 假死仍受 channel RPC 超时约束）
     connection-timeout: 1000ms
     # 未路由消息触发 returns 回调（ERROR 日志），配合 RabbitConfig 中 RabbitTemplate bean 的 mandatory=true
     publisher-returns: true
   servlet:
+    # 文件上传大小限制
     multipart:
+      # 单个文件上限
       max-file-size: 10MB
+      # 单次请求总大小上限
       max-request-size: 20MB
   jackson:
+    # 序列化时忽略值为 null 的字段
     default-property-inclusion: non_null
+    # JSON 时间序列化时区
     time-zone: Asia/Shanghai
 
 mybatis-plus:
   configuration:
+    # 数据库下划线列名自动映射 Java 驼峰属性
     map-underscore-to-camel-case: true
+    # SQL 日志交给 slf4j，便于按 logger 分级
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
+    # 关闭 MyBatis-Plus 启动 banner
     banner: false
     db-config:
+      # 主键策略：数据库自增
       id-type: auto
 
 springdoc:
   swagger-ui:
+    # Swagger UI 访问路径
     path: /swagger-ui.html
   api-docs:
+    # OpenAPI JSON 文档路径
     path: /v3/api-docs
 
+# Spring Boot Actuator
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        # 仅暴露健康、信息、指标三个端点
+        include: health,info,metrics
   endpoint:
     health:
+      # 健康检查始终显示细节，便于排障
       show-details: always
   health:
     redis:
+      # 关闭 Redis 健康指标（本地无 Redis 时不影响整体健康）
       enabled: false
     rabbit:
+      # 关闭 Rabbit 健康指标（降级架构中的可选通道，不作硬指标）
       enabled: false
 
+# 项目自定义配置前缀
 rv:
   redis:
+    # Redis 总开关：关闭后 Token/布隆/限流走本地兜底
     enabled: true
   jwt:
+    # JWT 签名密钥（演示值，生产必须替换）
     secret: "readverse-demo-secret-key-please-change-in-production-2026"
+    # Access Token 有效期：30 分钟
     access-ttl-seconds: 1800
+    # Refresh Token 有效期：7 天
     refresh-ttl-seconds: 604800
+    # Token 签发者标识
     issuer: readverse
   cache:
+    # 两级缓存总开关
     enabled: true
+    # L1 Caffeine 本地缓存 TTL
     local-ttl-seconds: 60
+    # 章节详情缓存 TTL（读多写少，设得较长）
     chapter-ttl-seconds: 1800
+    # 空值缓存 TTL（防缓存穿透）
     null-ttl-seconds: 120
+    # 布隆过滤器开关（按 ID 查不存在资源的穿透防护）
     bloom-enabled: true
   rate-limit:
+    # @RateLimit 限流开关（Redis Lua 令牌桶）
     enabled: true
   scheduler:
+    # 定时任务开关（同步、对账、缓存重建等）
     enabled: true
   points:
+    # 每日签到基础积分
     sign-in-base: 5
+    # 连续签到满 7 天额外奖励
     continuous-seven-bonus: 20
+    # 连续签到满 30 天额外奖励
     continuous-thirty-bonus: 100
     # 单章/整书权益有效期（天）：兑换发放时长，复购同目标按此值续期叠加
     entitlement-days: 7
     # 每日对账巡检时间（错开采集全量同步 03:30）；只检测+告警，不自动修正
     reconcile-cron: "0 10 3 * * ?"
+  # 本地文件上传根目录
   upload-path: ./uploads/
 
 logging:
   level:
+    # 项目自身日志级别
     com.readverse: info
+    # Spring Security 日志级别（压低噪音）
     org.springframework.security: warn
