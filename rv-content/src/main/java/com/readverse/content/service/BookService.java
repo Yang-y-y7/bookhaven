@@ -164,9 +164,9 @@ public class BookService {
             // 实时榜单增量放在事实写成功之后：事实写失败即跳过，防"Redis 有、事实无"的脏增量
             rankService.recordClick(id);
         } catch (Exception e) {
-            // 计数失败静默：三条都是弱一致指标，不能阻塞阅读主流程；
-            // 但事实写（visit_count / 日表）失败必须留痕，否则口径漂移只能靠压测发现
-            log.debug("Detail click counters skipped for book {}: {}", id, e.getMessage());
+            // 计数失败不抛异常：三条都是弱一致指标，不能阻塞阅读主流程；
+            // 但事实写（visit_count / 日表）失败必须在 WARN 级留痕，否则口径漂移只能靠压测发现
+            log.warn("Detail click counters skipped for book {}: {}", id, e.getMessage());
         }
         return detail;
     }

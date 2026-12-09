@@ -77,7 +77,7 @@ public class PointsReconcileService {
         return diffs;
     }
 
-    /** 查 ADMIN 角色下全部用户（多角色去重，与通知分发器的收件人规则一致）。 */
+    /** 查 ADMIN 角色下全部用户（单一角色、按用户去重；系统巡检无操作人可排除，与审核通知分发规则不同）。 */
     private List<Long> adminReceivers() {
         // 保序去重集合
         Set<Long> receivers = new LinkedHashSet<>();
