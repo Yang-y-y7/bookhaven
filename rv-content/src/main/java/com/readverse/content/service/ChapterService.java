@@ -254,6 +254,8 @@ public class ChapterService {
         }
         // 入库
         chapterMapper.insert(chapter);
+        // 新章节清掉可能残留的空值标记（布隆假阳性曾让该 ID 被记为不存在），避免 120s 内误判 404
+        cache.evict("rv:chapter:null:" + chapter.getId());
         // 新章节立即注册布隆：晚于下一次读者访问就可能被防穿透链路误杀
         bloom.add(chapter.getId());
         // 章节数/总字数/最新章节冗余字段同步刷新

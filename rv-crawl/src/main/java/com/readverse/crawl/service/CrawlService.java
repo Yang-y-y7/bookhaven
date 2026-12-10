@@ -522,6 +522,8 @@ public class CrawlService {
             chapter.setPublishTime(LocalDateTime.now());
             chapter.setDeleted(0);
             chapterMapper.insert(chapter);
+            // 新章节清掉可能残留的空值标记（布隆假阳性曾让该 ID 被记为不存在），避免 120s 内误判 404
+            cache.evict("rv:chapter:null:" + chapter.getId());
         } else {
             // 已有章节：diff 跳过——标题/正文/字数无变化的重复同步零写库；
             // **不触碰状态**：待复核/驳回章节不会被同步重置为发布
