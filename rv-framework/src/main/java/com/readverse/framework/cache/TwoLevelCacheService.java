@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -112,12 +113,23 @@ public class TwoLevelCacheService {
             return;
         }
         try {
-            // L2 JSON 序列化 + 显式 TTL，Redis 侧过期由 Redis 管理
-            redis.opsForValue().set(key, objectMapper.writeValueAsString(value), Duration.ofSeconds(ttlSeconds));
+            // L2 JSON 序列化 + 显式 TTL（叠加随机偏移防雪崩），Redis 侧过期由 Redis 管理
+            long jitteredTtl = jittered(ttlSeconds);
+            redis.opsForValue().set(key, objectMapper.writeValueAsString(value), Duration.ofSeconds(jitteredTtl));
         } catch (Exception e) {
             // 写 Redis 失败仅丢缓存不丢业务，下次请求回源重建
             log.warn("Redis cache write failed for {}: {}", key, e.getMessage());
         }
+    }
+
+    /**
+     * 在基础 TTL 上叠加 0~10% 随机偏移，打散同一批写入 key 的过期时刻，防缓存雪崩。
+     *
+     * <p>base 很小时至少 +1，避免零偏移；离线测试无 Redis 时不走此处。
+     */
+    long jittered(long base) {
+        long spread = Math.max(1, base / 10);
+        return base + ThreadLocalRandom.current().nextLong(0, spread);
     }
 
     /** 两级同时删除。 */
