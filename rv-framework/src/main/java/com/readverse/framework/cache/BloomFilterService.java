@@ -93,8 +93,7 @@ public class BloomFilterService {
         int[] indexes = indexes(String.valueOf(chapterId));
         if (redisEnabled) {
             try {
-                // If Redis was flushed/restarted, fail open instead of false-negative 404s.
-                // fail-open：位图不存在说明未预热，宁可放行穿透也不误杀真实章节
+                // 若 Redis 被清空/重启导致位图不存在（未预热）→ fail-open 放行：宁可穿透也不误判"不存在"产生 404 误杀真实章节
                 if (!Boolean.TRUE.equals(redis.hasKey(KEY))) {
                     return true;
                 }

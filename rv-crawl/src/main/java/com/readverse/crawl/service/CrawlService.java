@@ -212,96 +212,133 @@ public class CrawlService {
     }
 
     /**
-     * 任务执行骨架：建任务(RUNNING) → 写作业日志 → 拉取并 upsert →
-     * finally 中统一落终态（SUCCESS/FAILED）与耗时统计。
-     * 单本书失败只累计 fail 计数，不中断整批同步。
+     * 任务执行骨架：一次全量/增量同步任务的完整生命周期封装。
+     *
+     * <p>执行链（五个阶段）：
+     * <ol>
+     *   <li>落 crawl_task 任务记录（状态机起点 RUNNING）；</li>
+     *   <li>落 sys_job_log 作业日志（RUNNING），与任务表通过状态、计数互相印证；</li>
+     *   <li>按类型分发：CHAPTER=单书章节增量；FULL=逐本拉取并 upsert（单本失败隔离）；</li>
+     *   <li>聚合三路统计 → 有失败计数即整体判 FAILED，明细编码进 message；</li>
+     *   <li>finally 兜底：无论成败统一落终态 + 结束时间 + 耗时。</li>
+     * </ol>
+     *
+     * <p>错误分层（三层，逐层兜底）：
+     * <ul>
+     *   <li>单本书失败 / 机审拒绝 → 只累加 fail 计数、进跳过清单，不中断整批；</li>
+     *   <li>整批级异常（如拉书源失败）→ 外层 catch 统一落 FAILED；</li>
+     *   <li>finally 的落库保证任务与日志完整可追溯，异常路径也能拿到准确耗时。</li>
+     * </ul>
+     *
+     * @param source            当前书源实体
+     * @param type              FULL=全量同步；CHAPTER=单书章节增量同步
+     * @param bookId            CHAPTER 类型的目标书籍 ID（FULL 时为 null）
+     * @param skipExternalIds   重试时待跳过的外部书源 ID（上次机审拒绝的书）
+     * @return 已落库、带终态与统计的任务实体
      */
     private CrawlTask run(CrawlSource source, String type, Long bookId, Set<String> skipExternalIds) {
+        // —— 阶段一：建任务记录 ——
         CrawlTask task = new CrawlTask();
         task.setSourceId(source.getId());
         task.setTaskType(type);
         task.setBookId(bookId);
-        // 状态机起点：PENDING → RUNNING
+        // 状态机起点：PENDING → RUNNING；所有新任务从 RUNNING 起步，终态交给 finally 统一写
         task.setState("RUNNING");
+        // 新建任务重试从 0 开始；重放走 retry() 再 +1
         task.setRetryTimes(0);
+        // 与 retry() 联动，供管理端判断是否需要人工介入
         task.setMaxRetry(3);
         task.setStartTime(LocalDateTime.now());
         taskMapper.insert(task);
 
-        // 任务执行的同时落一条作业日志，两表通过状态与计数互相印证
+        // —— 阶段二：作业日志（与任务表双写，状态与计数互相印证）——
         SysJobLog jobLog = new SysJobLog();
+        // 日志名 = 任务类型 + "SyncJob"
         jobLog.setJobName(type + "SyncJob");
         jobLog.setState("RUNNING");
         jobLog.setStartTime(LocalDateTime.now());
+        // 先占位，finally 里回填真实计数
         jobLog.setSuccessCount(0);
         jobLog.setFailCount(0);
         jobLogMapper.insert(jobLog);
 
+        // 成功计数：记录成功同步的书籍数
         int success = 0;
+        // 失败计数：记录失败同步的书籍数
         int fail = 0;
+        // 跳过计数：记录被跳过的书籍数（上次机审拒绝的书）
         int skipped = 0;
         // 被机审拒绝的书（外部书源 ID）：整本判失败 + 清单进任务 message，供重试跳过
         Set<String> rejectedExternalIds = new LinkedHashSet<>();
         try {
             if ("CHAPTER".equals(type)) {
-                // 增量：仅同步指定书籍的章节（人工单书重放，机审命中进外层 catch 整任务 FAILED）
+                // 增量分支：仅同步指定书籍的章节（人工单书重放）。
+                // 机审命中会向外抛 → 落到外层 catch 整任务 FAILED（单书语境下"整本失败"即任务失败）
                 success = syncChaptersForBook(source, bookId);
             } else {
-                // 全量：逐本拉取并 upsert，单本失败不中断
+                // 全量分支：逐本拉取并 upsert，单本失败只记录不抛出
                 for (MockSourceAdapter.MockBook mockBook : adapter.fetchBooks()) {
-                    // 重试跳过失败清单：词库未变时被拒书必然再拒，跳过防永久失败循环
+                    // 跳过上次被拒清单：词库未变时被拒书必然再拒，跳过防"失败→重试→再失败"永久循环
                     if (skipExternalIds.contains(mockBook.externalId())) {
                         skipped++;
                         continue;
                     }
                     try {
+                        // 同步书籍
                         upsertBook(source, mockBook);
                         success++;
                     } catch (SyncRejectedException e) {
-                        // 机审拒绝：整本判失败，外部 ID 进重试跳过清单
+                        // 机审拒绝：整本判失败，外部 ID 进跳过清单（供重试解析避开）
                         fail++;
                         rejectedExternalIds.add(mockBook.externalId());
                         log.warn("Sync book {} rejected by sensitive words: {}", mockBook.externalId(), e.getMessage());
                     } catch (Exception e) {
-                        // 失败隔离：只计数不抛出，保证整批同步推进到底
+                        // 失败隔离：只计数不抛出，保证整批同步推进到底（单书失败不拖垮全量）
                         fail++;
                         log.warn("Sync book {} failed: {}", mockBook.externalId(), e.getMessage());
                     }
                 }
-                // 记录书源级最近同步时间，供管理端展示
+                // 记录书源级最近同步时间，供管理端展示上次成功执行时刻
                 source.setLastSyncTime(LocalDateTime.now());
                 sourceMapper.updateById(source);
             }
-            // 有失败计数即整体判 FAILED，明细见 message（success=x, fail=y[, rejected=…][, skipped=n]）
+            // —— 阶段四：汇总终态判定 ——
+            // 口径：有一个失败就算整体 FAILED（明细见 message）
             task.setState(fail == 0 ? "SUCCESS" : "FAILED");
+            // message 编码三路统计，是管理端展示与重试解析的数据源
             StringBuilder message = new StringBuilder("success=" + success + ", fail=" + fail);
             if (!rejectedExternalIds.isEmpty()) {
+                // 被拒清单进 message，retry() 通过 "rejected=" 前缀解析回 Set
                 message.append(", rejected=").append(String.join(",", rejectedExternalIds));
             }
             if (skipped > 0) {
                 message.append(", skipped=").append(skipped);
             }
             task.setMessage(message.toString());
+            // 任务与日志状态保持同口径
             jobLog.setState(fail == 0 ? "SUCCESS" : "FAILED");
         } catch (Exception e) {
-            // 整批级异常（如拉书源失败）：任务与日志统一落 FAILED
+            // —— 整批级异常（如拉书源失败）：任务与日志统一落 FAILED ——
             task.setState("FAILED");
             task.setMessage(e.getMessage());
             jobLog.setState("FAILED");
             jobLog.setMessage(e.getMessage());
             log.error("Crawl task failed", e);
         } finally {
-            // 状态机终点：无论成败都落终态 + 耗时，保证任务与日志完整可追溯
+            // —— 阶段五：状态机终点（必达代码，成败都执行）——
             LocalDateTime end = LocalDateTime.now();
             task.setEndTime(end);
+            // 终态 + 结束时间落库
             taskMapper.updateById(task);
             jobLog.setEndTime(end);
-            // 耗时统计落在 finally，异常路径也能拿到准确 duration
+            // 耗时统计放 finally：异常路径也能拿到准确 duration（不依赖成功分支）
             jobLog.setCostMs(java.time.Duration.between(jobLog.getStartTime(), end).toMillis());
+            // 回填真实计数
             jobLog.setSuccessCount(success);
             jobLog.setFailCount(fail);
             logMapperUpdate(jobLog);
         }
+        // 返回带终态的任务，调用方可继续做重试/统计
         return task;
     }
 
@@ -454,11 +491,11 @@ public class CrawlService {
             map.setLastSyncTime(LocalDateTime.now());
             mapMapper.updateById(map);
         }
-
         // 章节逐条 upsert（(book_id, chapter_no) 幂等），重复同步零新增
         for (MockSourceAdapter.MockChapter chapter : mockBook.chapters()) {
             upsertChapter(book.getId(), chapter);
         }
+        // 刷新书籍元数据：更新最新章节 ID/标题，统计总字数/章节数
         bookService.refreshMeta(book.getId());
         if (isNew) {
             log.info("Crawl created book {} ({})", book.getId(), book.getTitle());
@@ -470,6 +507,7 @@ public class CrawlService {
         ContentChapter chapter = chapterMapper.selectOne(Wrappers.<ContentChapter>lambdaQuery()
                 .eq(ContentChapter::getBookId, bookId)
                 .eq(ContentChapter::getChapterNo, mockChapter.chapterNo()));
+        // 字数统计：去空白后内容长度
         int newWordCount = mockChapter.content().replaceAll("\\s", "").length();
         if (chapter == null) {
             // 新章节：字数按去空白后内容长度计算
