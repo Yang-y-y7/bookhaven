@@ -1,7 +1,7 @@
 # BookHaven 书港 · 全栈阅读社区
 
 > 从 0 到 1 构建的全栈阅读社区：**Spring Boot 3 + Vue 3 + MySQL + Redis**。
-> 把「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性与幂等、权益付费墙、书源同步状态机、DFA 内容机审、可整批重建的热榜」这些后端高频面试题，落成真实可运行的业务代码。
+> 覆盖「两级缓存、布隆过滤器、令牌桶限流、分布式锁、积分一致性与幂等、权益付费墙、书源同步状态机、DFA 内容机审、可整批重建的热榜」等核心能力，全部落成真实可运行的业务代码。
 > 双端共用一套「书评版」设计系统：米白报纸、暖黑油墨、砖红是唯一的信号色。
 
 ![管理后台](docs/screenshots/admin-dashboard.png)
@@ -320,18 +320,6 @@ node tools/e2e/verify-points.mjs
 | ![个人中心](docs/screenshots/portal-profile.png) | 读者卡、签到日历、积分商城 |
 | ![付费墙](docs/screenshots/e2e-points/portal-paywall-logged.png) | VIP 章节付费墙（无权益拦截） |
 | ![解锁后](docs/screenshots/e2e-points/portal-reader-unlocked.png) | 兑换权益后就地解锁 |
-
----
-
-## 📚 文档
-
-- [项目实施计划（解析 + 8 周路线）](docs/ReadVerse-项目实施计划.md)
-- [编码标准（判断性规则）](docs/coding-standards.md)
-- [积分链路优化（SPEC / 设计 / 变更说明）](docs/积分链路优化/变更说明-积分链路优化.md)
-- [热榜与热门阅读优化（设计 / SPEC / TICKETS）](docs/热榜模块优化/热榜与热门阅读优化设计.md)
-- [Docker Desktop 部署说明](docs/docker-deployment.md)
-- [无 Docker 时的本地备用启动](docs/local-start.md)
-- [验收记录](docs/verification.md)
 
 ---
 
